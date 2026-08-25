@@ -1,36 +1,61 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# Cadence Lead CRM
 
-## Getting Started
+Production implementation of the approved Cadence design: real database, authentication, RBAC, and lead lifecycle.
 
-First, run the development server:
+## Quick start
 
 ```bash
+cd cadence
+npm install
+npx prisma migrate dev
+npx prisma db seed
 npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+Open [http://localhost:3000](http://localhost:3000).
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+### Demo logins (password: `demopassword`)
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+| Role | Email |
+| --- | --- |
+| Owner | alex@northwind.co |
+| Admin / Manager | sarah@northwind.co |
+| Staff | james@northwind.co |
+| Staff | emily@northwind.co |
+| Staff | daniel@northwind.co |
 
-## Learn More
+## Website / form ingest
 
-To learn more about Next.js, take a look at the following resources:
+```bash
+curl -X POST http://localhost:3000/api/ingest/leads \
+  -H "Content-Type: application/json" \
+  -H "X-Api-Key: cad_demo_brightsmile_northwind" \
+  -H "Idempotency-Key: form-submit-001" \
+  -d '{"name":"Jordan Blake","email":"jordan@example.com","phone":"+1 (415) 555-0199","category":"Veneers","source":"Website Form","message":"Interested in veneers"}'
+```
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
+Demo keys (development only):
 
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
+- BrightSmile: `cad_demo_brightsmile_northwind`
+- Vista Medical: `cad_demo_vistamedical_northwind`
+- Keller Law: `cad_demo_kellerlaw_northwind`
 
-## Deploy on Vercel
+## Environment
 
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
+Copy `.env.example` to `.env`. Required:
 
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+- `DATABASE_URL` — SQLite file locally, PostgreSQL in production
+- `AUTH_SECRET` — 16+ character signing secret
+
+Optional SMTP (`SMTP_HOST`, `SMTP_USER`, `SMTP_PASS`) for password-reset email. Without SMTP, reset links are printed to the server console.
+
+## Scripts
+
+- `npm run dev` — development server
+- `npm test` — unit tests
+- `npm run build` — production build
+- `npx prisma migrate deploy` — apply migrations in production
+
+## Health
+
+`GET /api/health`
