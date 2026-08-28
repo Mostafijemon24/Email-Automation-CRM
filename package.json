@@ -2,9 +2,14 @@
   "name": "cadence",
   "version": "0.1.0",
   "private": true,
+  "engines": {
+    "node": ">=20.9.0",
+    "npm": ">=10"
+  },
   "scripts": {
     "dev": "next dev",
     "build": "prisma generate && next build",
+    "build:postgres": "prisma generate --schema prisma/schema.postgresql.prisma && next build",
     "start": "next start",
     "lint": "eslint",
     "test": "vitest run",
@@ -12,6 +17,8 @@
     "db:generate": "prisma generate",
     "db:migrate": "prisma migrate dev",
     "db:seed": "tsx prisma/seed.ts",
+    "db:seed:production": "tsx prisma/seed.production.ts",
+    "db:diff:postgres": "prisma migrate diff --from-empty --to-schema-datamodel prisma/schema.postgresql.prisma --script",
     "db:reset": "prisma migrate reset --force",
     "postinstall": "prisma generate"
   },

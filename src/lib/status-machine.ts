@@ -1,4 +1,4 @@
-const TRANSITIONS: Record<string, string[]> = {
+export const TRANSITIONS: Record<string, string[]> = {
   new: ["contacted", "followup", "interested", "closed"],
   contacted: ["followup", "interested", "appointment", "closed", "notconv"],
   followup: ["contacted", "interested", "appointment", "closed", "notconv"],
@@ -24,4 +24,24 @@ export const TERMINAL_KEYS = ["converted", "notconv", "closed"];
 
 export function isTerminalKey(key: string) {
   return TERMINAL_KEYS.includes(key);
+}
+
+export function allowedTransitions(fromKey: string): string[] {
+  return [...(TRANSITIONS[fromKey] || [])];
+}
+
+export function canConvertFrom(fromKey: string) {
+  return allowedTransitions(fromKey).includes("converted");
+}
+
+export function canCloseFrom(fromKey: string) {
+  return allowedTransitions(fromKey).includes("closed");
+}
+
+export function canReopenFrom(fromKey: string) {
+  return ["closed", "notconv"].includes(fromKey) && allowedTransitions(fromKey).includes("followup");
+}
+
+export function canScheduleAppointmentFrom(fromKey: string) {
+  return fromKey === "appointment" || fromKey === "converted" || allowedTransitions(fromKey).includes("appointment");
 }

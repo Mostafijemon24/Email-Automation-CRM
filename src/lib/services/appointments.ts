@@ -77,7 +77,7 @@ export async function createAppointment(
       });
     }
   });
-  return serializeLead(await reloadLead(leadId));
+  return serializeLead(await reloadLead(leadId), { timeZone: user.timezone });
 }
 
 export async function updateAppointment(
@@ -109,6 +109,15 @@ export async function updateAppointment(
       type: "appointment",
       title: `Appointment ${input.status || "updated"}`,
     });
+    await writeAudit({
+      tx,
+      organizationId: user.organizationId,
+      actor: user,
+      action: "appointment.updated",
+      entityType: "lead",
+      entityId: leadId,
+      changeSummary: input.status || (input.scheduledAt ? "rescheduled" : "updated"),
+    });
   });
-  return serializeLead(await reloadLead(leadId));
+  return serializeLead(await reloadLead(leadId), { timeZone: user.timezone });
 }

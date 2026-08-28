@@ -3,9 +3,7 @@ import { z } from "zod";
 import { api } from "@/lib/api";
 import { json, readJson } from "@/lib/http";
 import { requirePermission } from "@/lib/auth";
-import { toggleCategory, updateOrg } from "@/lib/services/meta";
-import { prisma } from "@/lib/db";
-import { writeAudit } from "@/lib/services/activity";
+import { archiveConfigItem, toggleCategory, updateOrg, upsertConfigItem } from "@/lib/services/meta";
 
 export async function PATCH(req: NextRequest) {
   return api(req, async (user) => {
@@ -23,56 +21,45 @@ export async function PATCH(req: NextRequest) {
   });
 }
 
+const itemSchema = z.object({
+  kind: z.enum(["category", "source", "status", "method", "custom_field"]),
+  id: z.string().optional(),
+  name: z.string().min(1),
+  color: z.string().optional(),
+  icon: z.string().optional(),
+  websiteName: z.string().optional(),
+  key: z.string().optional(),
+  active: z.boolean().optional(),
+  isTerminal: z.boolean().optional(),
+  fieldType: z.string().optional(),
+  options: z.array(z.string()).optional(),
+  required: z.boolean().optional(),
+});
+
 export async function POST(req: NextRequest) {
   return api(req, async (user) => {
-    requirePermission(user, "settings.manage");
-    const body = z
-      .object({
-        kind: z.enum(["category", "source", "status", "method"]),
-        name: z.string().min(1),
-        color: z.string().optional(),
-        icon: z.string().optional(),
-        websiteName: z.string().optional(),
-      })
-      .parse(await readJson(req));
-    if (body.kind === "category") {
-      const max = await prisma.leadCategory.aggregate({
-        where: { organizationId: user.organizationId },
-        _max: { sortOrder: true },
-      });
-      const row = await prisma.leadCategory.create({
-        data: {
-          organizationId: user.organizationId,
-          name: body.name,
-          color: body.color || "#6366f1",
-          icon: body.icon || "ph-tag",
-          websiteName: body.websiteName,
-          sortOrder: (max._max.sortOrder || 0) + 1,
-        },
-      });
-      await writeAudit({
-        organizationId: user.organizationId,
-        actor: user,
-        action: "category.created",
-        entityType: "category",
-        entityId: row.id,
-        target: row.name,
-      });
-      return json(row, 201);
-    }
-    if (body.kind === "source") {
-      const row = await prisma.leadSource.create({
-        data: { organizationId: user.organizationId, name: body.name },
-      });
-      return json(row, 201);
-    }
-    return json({ ok: false }, 400);
+    const body = itemSchema.parse(await readJson(req));
+    const row = await upsertConfigItem(user, body);
+    return json(row, body.id ? 200 : 201);
   });
 }
 
 export async function PUT(req: NextRequest) {
   return api(req, async (user) => {
-    const body = z.object({ categoryId: z.string(), active: z.boolean() }).parse(await readJson(req));
-    return json(await toggleCategory(user, body.categoryId, body.active));
+    const body = z
+      .object({
+        categoryId: z.string().optional(),
+        id: z.string().optional(),
+        kind: z.enum(["category", "source", "status", "method", "custom_field"]).optional(),
+        active: z.boolean(),
+      })
+      .parse(await readJson(req));
+    if (body.kind && body.id) {
+      if (body.kind === "category") return json(await toggleCategory(user, body.id, body.active));
+      return json(await archiveConfigItem(user, body.kind, body.id));
+    }
+    const id = body.categoryId || body.id;
+    if (!id) return json({ error: "id required" }, 400);
+    return json(await toggleCategory(user, id, body.active));
   });
 }

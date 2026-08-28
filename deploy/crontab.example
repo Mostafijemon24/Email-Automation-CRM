@@ -1,0 +1,6 @@
+# Staging only. Secret stays in the environment / crontab file, never in the URL.
+# Install on the VPS after cadence-staging is serving HTTPS:
+#   crontab -e
+# Do not point this at https://email.avonixai.com until production cutover.
+#
+# */15 * * * * curl -fsS -X POST -H "x-cron-secret: YOUR_STAGING_CRON_SECRET" https://staging-email.avonixai.com/api/jobs/overdue >/dev/null 2>&1

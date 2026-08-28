@@ -4,6 +4,7 @@ import { PERMISSIONS, ROLE_PERMISSION_MAP } from "../src/lib/permissions";
 
 const prisma = new PrismaClient();
 const NOW = new Date(2026, 7, 25, 9, 0, 0);
+const sqlite = (process.env.DATABASE_URL || "").startsWith("file:") || (process.env.DATABASE_URL || "").includes("sqlite");
 
 function rng(seed: number) {
   return function () {
@@ -26,7 +27,12 @@ function pick<T>(r: () => number, a: T[]): T {
 }
 
 async function main() {
-  await prisma.$executeRawUnsafe("PRAGMA foreign_keys = OFF");
+  if (process.env.NODE_ENV === "production") {
+    throw new Error("prisma/seed.ts is destructive (Northwind/demo). Use npm run db:seed:production on staging/production.");
+  }
+  if (sqlite) {
+    await prisma.$executeRawUnsafe("PRAGMA foreign_keys = OFF");
+  }
   const tables = [
     "custom_field_values",
     "custom_fields",
@@ -60,9 +66,15 @@ async function main() {
     "organizations",
   ];
   for (const t of tables) {
-    await prisma.$executeRawUnsafe(`DELETE FROM ${t}`);
+    if (sqlite) {
+      await prisma.$executeRawUnsafe(`DELETE FROM ${t}`);
+    } else {
+      await prisma.$executeRawUnsafe(`TRUNCATE TABLE ${t} CASCADE`);
+    }
   }
-  await prisma.$executeRawUnsafe("PRAGMA foreign_keys = ON");
+  if (sqlite) {
+    await prisma.$executeRawUnsafe("PRAGMA foreign_keys = ON");
+  }
 
   for (const p of PERMISSIONS) {
     await prisma.permission.create({ data: p });

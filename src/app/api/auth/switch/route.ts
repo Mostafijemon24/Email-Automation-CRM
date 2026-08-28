@@ -6,11 +6,13 @@ import { prisma } from "@/lib/db";
 import { setSessionCookie, requirePermission } from "@/lib/auth";
 import { errors } from "@/lib/errors";
 import { writeAudit } from "@/lib/services/activity";
+import { isDemoMode } from "@/lib/config";
 
 const schema = z.object({ userId: z.string().min(1) });
 
 export async function POST(req: NextRequest) {
   return api(req, async (user) => {
+    if (!isDemoMode()) throw errors.forbidden("User switching is disabled");
     requirePermission(user, "staff.manage");
     const { userId } = schema.parse(await readJson(req));
     const target = await prisma.user.findFirst({
