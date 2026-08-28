@@ -55,13 +55,18 @@ export async function readSessionUserId(token: string): Promise<string | null> {
   }
 }
 
+function cookieSecure() {
+  if (process.env.NODE_ENV === "production") return true;
+  return (process.env.APP_URL || "").startsWith("https://");
+}
+
 export async function setSessionCookie(userId: string) {
   const token = await createSessionToken(userId);
   const jar = await cookies();
   jar.set(COOKIE, token, {
     httpOnly: true,
     sameSite: "lax",
-    secure: process.env.NODE_ENV === "production",
+    secure: cookieSecure(),
     path: "/",
     maxAge: MAX_AGE_HOURS * 60 * 60,
   });
@@ -69,7 +74,7 @@ export async function setSessionCookie(userId: string) {
 
 export async function clearSessionCookie() {
   const jar = await cookies();
-  jar.set(COOKIE, "", { httpOnly: true, sameSite: "lax", path: "/", maxAge: 0 });
+  jar.set(COOKIE, "", { httpOnly: true, sameSite: "lax", secure: cookieSecure(), path: "/", maxAge: 0 });
 }
 
 export async function loadSession(): Promise<SessionUser | null> {
@@ -121,5 +126,5 @@ export function requirePermission(user: SessionUser, key: PermissionKey) {
 }
 
 export function canViewAllLeads(user: SessionUser) {
-  return can(user, "leads.view_all") || user.roleKey === "owner" || user.roleKey === "admin";
+  return can(user, "leads.view_all");
 }

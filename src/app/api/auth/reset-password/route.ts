@@ -21,7 +21,10 @@ export async function POST(req: NextRequest) {
     }
     const passwordHash = await hashPassword(password);
     await prisma.$transaction([
-      prisma.user.update({ where: { id: row.userId }, data: { passwordHash } }),
+      prisma.user.update({
+        where: { id: row.userId },
+        data: { passwordHash, status: "active" },
+      }),
       prisma.passwordResetToken.update({ where: { id: row.id }, data: { usedAt: new Date() } }),
     ]);
     return json({ ok: true });

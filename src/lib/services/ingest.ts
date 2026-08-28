@@ -6,6 +6,7 @@ import { rateLimit } from "../rate-limit";
 import { getOrgStatus } from "../tenant";
 import { notify, writeActivity, writeAudit } from "./activity";
 import { findDuplicates, nextPublicId, serializeLead, reloadLead } from "./leads";
+import { resolveDefaultAssignee } from "./assignment";
 
 export async function ingestLead(
   apiKey: string,
@@ -72,7 +73,7 @@ export async function ingestLead(
     const payload = {
       error: "Possible duplicate",
       code: "duplicate",
-      duplicates: dups.map(serializeLead),
+      duplicates: dups.map((d) => serializeLead(d)),
     };
     return { replayed: false, status: 409, body: payload };
   }
@@ -109,7 +110,7 @@ export async function ingestLead(
     ? website.forms.find((f) => f.name === body.form) || website.forms[0]
     : website.forms[0];
 
-  const assignedUserId = category?.defaultAssigneeId || null;
+  const assignedUserId = await resolveDefaultAssignee(website.organizationId, category?.id || null);
 
   const lead = await prisma.$transaction(async (tx) => {
     const publicId = await nextPublicId(website.organizationId, tx);

@@ -4,7 +4,7 @@ import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "rea
 import { api, ApiError, EMAP, fmtDate, fmtDateTime, initials, money, rel, statusBg } from "@/lib/client";
 
 type Screen = "login" | "dashboard" | "leads" | "lead" | "queue" | "perf" | "reports" | "config" | "roles" | "audit";
-type Modal = "followup" | "convert" | "assign" | "close" | "newlead" | "appointment" | "dup" | null;
+type Modal = "followup" | "convert" | "assign" | "close" | "newlead" | "appointment" | "dup" | "edit" | "config" | "invite" | "bulk" | null;
 
 type Staff = { id: string; name: string; email: string; role: string; roleKey: string; color: string; status: string; leads: number };
 type Cat = { id: string; name: string; color: string; websiteName?: string | null; active: boolean; count?: number };
@@ -18,20 +18,27 @@ type LeadRow = {
   source: { id: string; name: string } | null; website: { id: string; name: string } | null;
   assignee: { id: string; name: string; color: string } | null;
   conversion: { value: number } | null; appointment: { scheduledAt: string; status: string } | null;
-  canConvert: boolean; canClose: boolean; canReopen: boolean;
+  canConvert: boolean; canClose: boolean; canReopen: boolean; canAppointment?: boolean;
+  allowedTransitions?: string[];
   prevResult?: string;
 };
 type LeadDetail = LeadRow & {
-  followUps: { seq: number; method: string; methodIcon: string; result: string | null; notes: string | null; staff: string; when: string; next: string | null }[];
+  message?: string | null;
+  customValues?: { id: string; name: string; key: string; fieldType: string; value: string }[];
+  followUps: { id?: string; seq: number; method: string; methodIcon: string; result: string | null; notes: string | null; staff: string; when: string; next: string | null }[];
   timeline: { type: string; title: string; detail: string | null; when: string; actor: string }[];
   audit: { event: string; change: string | null; when: string; actor: string }[];
+  appointments?: { id: string; scheduledAt: string; status: string; notes: string | null }[];
 };
 type Bootstrap = {
-  me: { id: string; name: string; email: string; roleKey: string; roleName: string; color: string; orgName: string; permissions: string[] };
-  org: { name: string; maxFollowUps: number };
+  me: { id: string; name: string; email: string; roleKey: string; roleName: string; color: string; orgName: string; permissions: string[]; demoMode?: boolean };
+  org: { name: string; maxFollowUps: number; timezone?: string; followUpClosePolicy?: string };
   categories: Cat[]; sources: Source[]; statuses: Status[]; staff: Staff[];
-  contactMethods: { id: string; name: string; icon: string }[];
+  contactMethods: { id: string; name: string; icon: string; active?: boolean }[];
   followUpResults: { name: string }[]; closeReasons: { name: string }[];
+  customFields?: { id: string; name: string; key: string; fieldType: string; options: string[]; required: boolean }[];
+  savedFilters?: { id: string; name: string; flag: string; query: Record<string, string> }[];
+  demoMode?: boolean;
 };
 type Dash = {
   counts: Record<string, number>;
@@ -52,16 +59,17 @@ const FUNNEL_COLORS = ["var(--st-new)","var(--st-contacted)","var(--st-intereste
 const PR: Record<string, string> = { Urgent: "var(--pr-urgent)", High: "var(--pr-high)", Normal: "var(--pr-normal)", Low: "var(--pr-low)" };
 const PAGE_SIZE = 9;
 const MONO = "var(--font-plex-mono), 'IBM Plex Mono', ui-monospace, monospace";
+const emptyFilters = { status: "", staff: "", category: "", source: "", flag: "", priority: "", date: "", cfId: "", cfValue: "" };
+function toLocalInput(iso?: string | null) {
+  if (!iso) return "";
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return "";
+  const p = (n: number) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}`;
+}
 const inp: React.CSSProperties = { width: "100%", marginTop: 5, padding: "9px 10px", border: "1px solid var(--border-2)", borderRadius: 8, background: "var(--surface)", color: "var(--fg)", fontFamily: "inherit", fontSize: 12.5, WebkitAppearance: "none", appearance: "none", outline: "none", boxSizing: "border-box" };
 const lbl: React.CSSProperties = { fontSize: 11.5, fontWeight: 600, color: "var(--fg-2)" };
-const ROLE_COLS = ["Owner", "Manager", "Agent", "Recept.", "Viewer"];
-const PERM_MATRIX: { group: string; perms: { key: string; cells: number[] }[] }[] = [
-  { group: "Leads", perms: [{ key: "leads.view_all", cells: [1,1,0,0,0] }, { key: "leads.view_assigned", cells: [1,1,1,1,1] }, { key: "leads.create", cells: [1,1,1,1,0] }, { key: "leads.assign", cells: [1,1,0,0,0] }, { key: "leads.delete", cells: [1,0,0,0,0] }] },
-  { group: "Follow-ups", perms: [{ key: "followups.create", cells: [1,1,1,1,0] }, { key: "followups.view_all", cells: [1,1,0,0,0] }, { key: "followups.edit", cells: [1,1,0,0,0] }] },
-  { group: "Reports", perms: [{ key: "reports.view", cells: [1,1,0,0,1] }, { key: "reports.staff_performance", cells: [1,1,0,0,0] }] },
-  { group: "Settings", perms: [{ key: "settings.categories", cells: [1,1,0,0,0] }, { key: "settings.roles", cells: [1,0,0,0,0] }] },
-  { group: "Audit", perms: [{ key: "audit.view", cells: [1,1,0,0,0] }] },
-];
+const ROLE_COLS = ["Owner", "Manager", "Agent", "Viewer"];
 
 export default function CadenceApp() {
   const [theme, setTheme] = useState<"light" | "dark">("light");
@@ -78,7 +86,8 @@ export default function CadenceApp() {
   const [page, setPage] = useState(1);
   const [sortCol, setSortCol] = useState("created");
   const [sortDir, setSortDir] = useState("desc");
-  const [filters, setFilters] = useState({ status: "", staff: "", category: "", flag: "" });
+  const [filters, setFilters] = useState(emptyFilters);
+  const [navOpen, setNavOpen] = useState(false);
   const [selected, setSelected] = useState<Record<string, boolean>>({});
   const [leadTab, setLeadTab] = useState("timeline");
   const [modal, setModal] = useState<Modal>(null);
@@ -89,13 +98,20 @@ export default function CadenceApp() {
   const [toast, setToast] = useState<{ msg: string; icon: string; color: string } | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [email, setEmail] = useState("alex@northwind.co");
-  const [password, setPassword] = useState("demopassword");
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
+  const [organization, setOrganization] = useState("");
+  const [needOrg, setNeedOrg] = useState(false);
   const [loginErr, setLoginErr] = useState<string | null>(null);
+  const [demoMode, setDemoMode] = useState(false);
+  const [roleMatrix, setRoleMatrix] = useState<{ roles: { id: string; name: string; key: string }[]; matrix: { group: string; perms: { key: string; cells: boolean[] }[] }[] } | null>(null);
+  const [reports, setReports] = useState<Dash | null>(null);
   const toastTimer = useRef<number | null>(null);
 
   const me = boot?.me;
-  const isOwner = me?.roleKey === "owner" || me?.roleKey === "admin";
+  const has = (key: string) => Boolean(me?.permissions?.includes(key) || me?.roleKey === "owner");
+  const isManager = has("leads.view_all");
+  const showDemo = demoMode || Boolean(boot?.demoMode || me?.demoMode);
 
   const showToast = (msg: string, icon = "ph ph-check-circle", color = "var(--st-converted)") => {
     setToast({ msg, icon, color });
@@ -118,7 +134,8 @@ export default function CadenceApp() {
   const loadLeads = useCallback(async () => {
     const sp = new URLSearchParams({
       search: debounced, status: filters.status, staff: filters.staff, category: filters.category,
-      flag: filters.flag, page: String(page), pageSize: String(PAGE_SIZE), sortCol, sortDir,
+      source: filters.source, flag: filters.flag, priority: filters.priority, date: filters.date,
+      cfId: filters.cfId, cfValue: filters.cfValue, page: String(page), pageSize: String(PAGE_SIZE), sortCol, sortDir,
     });
     setLeads(await api(`/api/leads?${sp}`));
   }, [debounced, filters, page, sortCol, sortDir]);
@@ -131,6 +148,16 @@ export default function CadenceApp() {
     const t = window.setTimeout(() => { setDebounced(search); setPage(1); }, 300);
     return () => window.clearTimeout(t);
   }, [search]);
+
+  useEffect(() => {
+    api<{ demoMode: boolean }>("/api/auth/config").then((r) => {
+      setDemoMode(r.demoMode);
+      if (r.demoMode) {
+        setEmail("alex@northwind.co");
+        setPassword("demopassword");
+      }
+    }).catch(() => {});
+  }, []);
 
   useEffect(() => {
     (async () => {
@@ -153,21 +180,26 @@ export default function CadenceApp() {
     if (screen === "audit") api<{ items: typeof audit }>("/api/audit").then((r) => setAudit(r.items)).catch(() => setError("Forbidden"));
   }, [screen]);
   useEffect(() => {
-    if (screen === "perf") loadDash().catch(() => {});
-  }, [screen, loadDash]);
+    if (screen === "reports") api<Dash>("/api/reports").then(setReports).catch(() => setError("Forbidden"));
+  }, [screen]);
+  useEffect(() => {
+    if (screen === "roles") api<{ roles: { id: string; name: string; key: string }[]; matrix: { group: string; perms: { key: string; cells: boolean[] }[] }[] }>("/api/roles").then(setRoleMatrix).catch(() => setError("Forbidden"));
+  }, [screen]);
 
   useEffect(() => {
     const id = window.setInterval(() => { if (screen !== "login") loadNotifs().catch(() => {}); }, 30000);
     return () => window.clearInterval(id);
   }, [screen, loadNotifs]);
 
-  async function loginAs(em: string, pw = password || "demopassword") {
+  async function loginAs(em: string, pw = password) {
     setLoginErr(null); setBusy(true);
     try {
-      await api("/api/auth/login", { method: "POST", body: JSON.stringify({ email: em, password: pw }) });
+      await api("/api/auth/login", { method: "POST", body: JSON.stringify({ email: em, password: pw, organization: organization || undefined }) });
       await loadBoot(); setScreen("dashboard"); await Promise.all([loadDash(), loadNotifs()]);
     } catch (e) {
-      setLoginErr((e as Error).message);
+      const err = e as ApiError;
+      if (err.data?.reason === "multiple_organizations") setNeedOrg(true);
+      setLoginErr(err.message);
     } finally { setBusy(false); }
   }
 
@@ -190,8 +222,12 @@ export default function CadenceApp() {
     if (type === "followup") Object.assign(f, { method: "Phone Call", result: "No Answer", notes: "", next: "3", status: "followup" });
     if (type === "convert") Object.assign(f, { date: new Date().toISOString().slice(0, 10), value: "", notes: "" });
     if (type === "close") f.reason = boot?.closeReasons[0]?.name || "No Response";
-    if (type === "newlead") Object.assign(f, { name: "", phone: "", email: "", cat: boot?.categories[0]?.id || "", source: boot?.sources[0]?.id || "", staff: boot?.staff.find(s => s.roleKey !== "owner")?.id || "" });
+    if (type === "newlead") Object.assign(f, { name: "", phone: "", email: "", cat: boot?.categories.find(c => c.active)?.id || "", source: boot?.sources[0]?.id || "", staff: boot?.staff.find(s => s.roleKey !== "owner" && s.status === "active")?.id || "" });
     if (type === "appointment") Object.assign(f, { when: "", notes: "" });
+    if (type === "edit" && detail) Object.assign(f, { name: detail.name, phone: detail.phone || "", email: detail.email || "", cat: detail.category?.id || "", source: detail.source?.id || "", priority: detail.priority, message: detail.message || "" });
+    if (type === "config") Object.assign(f, { kind: "category", name: "", color: "#6366f1", icon: "ph-tag" });
+    if (type === "invite") Object.assign(f, { name: "", email: "", roleKey: "staff" });
+    if (type === "bulk") Object.assign(f, { action: "assign", assignedUserId: boot?.staff.find(s => s.roleKey === "staff")?.id || "", statusKey: "contacted", reason: boot?.closeReasons[0]?.name || "Other", tag: "" });
     setForm(f); setModal(type);
   }
 
@@ -218,14 +254,19 @@ export default function CadenceApp() {
   };
   const workItems = [
     mk("dashboard", "Dashboard", "ph-squares-four"),
-    mk("leads", isOwner ? "Leads" : "My Leads", "ph-users-three"),
+    mk("leads", isManager ? "Leads" : "My Leads", "ph-users-three"),
     mk("queue", "Follow-Up Queue", "ph-list-checks", overdueCount || ""),
-    ...(isOwner ? [mk("reports", "Reports", "ph-chart-line")] : []),
+    ...(has("reports.view") ? [mk("reports", "Reports", "ph-chart-line")] : []),
   ];
-  const mgmt = [mk("perf", "Staff Performance", "ph-trophy"), mk("roles", "Roles & Permissions", "ph-shield-check"), mk("config", "Configuration", "ph-sliders"), mk("audit", "Audit Log", "ph-scroll")];
-  const navSections = isOwner ? [{ title: "Workspace", items: workItems }, { title: "Management", items: mgmt }] : [{ title: "Workspace", items: workItems }];
+  const mgmt = [
+    ...(has("reports.staff_performance") ? [mk("perf", "Staff Performance", "ph-trophy")] : []),
+    ...(has("settings.roles") || has("staff.manage") ? [mk("roles", "Roles & Permissions", "ph-shield-check")] : []),
+    ...(has("settings.manage") ? [mk("config", "Configuration", "ph-sliders")] : []),
+    ...(has("audit.view") ? [mk("audit", "Audit Log", "ph-scroll")] : []),
+  ];
+  const navSections = mgmt.length ? [{ title: "Workspace", items: workItems }, { title: "Management", items: mgmt }] : [{ title: "Workspace", items: workItems }];
   const titles: Record<string, [string, string]> = {
-    dashboard: ["Dashboard", isOwner ? `Business overview · ${me?.orgName || ""}` : `Your workspace · ${me?.name || ""}`],
+    dashboard: ["Dashboard", isManager ? `Business overview · ${me?.orgName || ""}` : `Your workspace · ${me?.name || ""}`],
     leads: ["Leads", "Manage and act on your pipeline"], lead: ["Lead detail", ""],
     queue: ["Follow-Up Queue", "Your daily action list"], perf: ["Staff Performance", "People metrics across the team"],
     reports: ["Reports", "Business analytics"], config: ["Configuration", "Categories, statuses & rules"],
@@ -248,9 +289,9 @@ export default function CadenceApp() {
 
   if (screen === "login") {
     return (
-      <div data-theme={theme} style={{ minHeight: "100vh", minWidth: 1440, background: "var(--bg)", color: "var(--fg)", fontFamily: "inherit" }}>
-        <div style={{ minHeight: "100vh", display: "grid", gridTemplateColumns: "1.1fr 1fr" }}>
-          <div style={{ position: "relative", overflow: "hidden", background: "linear-gradient(155deg,#4f46e5,#1e1b4b 70%)", color: "#fff", padding: "56px 60px", display: "flex", flexDirection: "column", justifyContent: "space-between" }}>
+      <div data-theme={theme} className="cd-shell" style={{ minHeight: "100vh", background: "var(--bg)", color: "var(--fg)", fontFamily: "inherit" }}>
+        <div className="cd-login-grid" style={{ minHeight: "100vh", display: "grid", gridTemplateColumns: "1.1fr 1fr" }}>
+          <div className="cd-login-hero" style={{ position: "relative", overflow: "hidden", background: "linear-gradient(155deg,#4f46e5,#1e1b4b 70%)", color: "#fff", padding: "56px 60px", display: "flex", flexDirection: "column", justifyContent: "space-between" }}>
             <div style={{ display: "flex", alignItems: "center", gap: 11, fontWeight: 700, fontSize: 19, letterSpacing: "-.01em" }}>
               <span style={{ width: 30, height: 30, borderRadius: 8, background: "#fff", color: "#4f46e5", display: "grid", placeItems: "center" }}><i className="ph-bold ph-pulse" style={{ fontSize: 18 }} /></span>Cadence
             </div>
@@ -258,17 +299,17 @@ export default function CadenceApp() {
               <div style={{ fontSize: 34, fontWeight: 700, letterSpacing: "-.02em", lineHeight: 1.15, maxWidth: "15ch" }}>Every lead, followed up on time.</div>
               <p style={{ color: "#c7c9f5", fontSize: 14, maxWidth: "42ch", marginTop: 16, lineHeight: 1.6 }}>A configurable Lead Management CRM — intake, assignment, structured follow-up, and conversion across every website and vertical you run.</p>
               <div style={{ display: "flex", gap: 26, marginTop: 34 }}>
-                <div><div style={{ fontSize: 24, fontWeight: 700, fontFamily: MONO }}>1,248</div><div style={{ fontSize: 12, color: "#a5a7ee" }}>Leads tracked</div></div>
-                <div><div style={{ fontSize: 24, fontWeight: 700, fontFamily: MONO }}>34%</div><div style={{ fontSize: 12, color: "#a5a7ee" }}>Conversion rate</div></div>
-                <div><div style={{ fontSize: 24, fontWeight: 700, fontFamily: MONO }}>3</div><div style={{ fontSize: 12, color: "#a5a7ee" }}>Connected sites</div></div>
+                <div><div style={{ fontSize: 24, fontWeight: 700, fontFamily: MONO }}>Intake</div><div style={{ fontSize: 12, color: "#a5a7ee" }}>Website to CRM</div></div>
+                <div><div style={{ fontSize: 24, fontWeight: 700, fontFamily: MONO }}>Follow-up</div><div style={{ fontSize: 12, color: "#a5a7ee" }}>Never miss a lead</div></div>
+                <div><div style={{ fontSize: 24, fontWeight: 700, fontFamily: MONO }}>Convert</div><div style={{ fontSize: 12, color: "#a5a7ee" }}>Pipeline to close</div></div>
               </div>
             </div>
-            <div style={{ fontSize: 12, color: "#a5a7ee" }}>Northwind Group · Multi-vertical demo workspace</div>
+            <div style={{ fontSize: 12, color: "#a5a7ee" }}>{showDemo ? "Demo workspace" : "Cadence Lead CRM"}</div>
           </div>
-          <div style={{ display: "grid", placeItems: "center", padding: 32 }}>
-            <div style={{ width: 340 }}>
+          <div className="cd-login-panel" style={{ display: "grid", placeItems: "center", padding: 32 }}>
+            <div className="cd-login-form" style={{ width: "100%", maxWidth: 340 }}>
               <div style={{ fontSize: 22, fontWeight: 700, letterSpacing: "-.01em" }}>Sign in</div>
-              <div style={{ color: "var(--fg-2)", marginTop: 4, marginBottom: 26 }}>Welcome back. Pick a workspace role to explore.</div>
+              <div style={{ color: "var(--fg-2)", marginTop: 4, marginBottom: 26 }}>{showDemo ? "Welcome back. Pick a workspace role to explore." : "Sign in with your work email."}</div>
               <label style={{ fontSize: 12, fontWeight: 600, color: "var(--fg-2)" }}>Email</label>
               <div style={{ position: "relative", margin: "6px 0 16px" }}>
                 <i className="ph ph-envelope-simple" style={{ position: "absolute", left: 12, top: "50%", transform: "translateY(-50%)", color: "var(--fg-3)" }} />
@@ -279,8 +320,19 @@ export default function CadenceApp() {
                 <i className="ph ph-lock-simple" style={{ position: "absolute", left: 12, top: "50%", transform: "translateY(-50%)", color: "var(--fg-3)" }} />
                 <input type="password" value={password} onChange={(e) => setPassword(e.target.value)} style={{ width: "100%", padding: "11px 12px 11px 36px", border: "1px solid var(--border-2)", borderRadius: 9, background: "var(--surface)", color: "var(--fg)", fontSize: 13, fontFamily: "inherit" }} />
               </div>
+              {needOrg && (
+                <>
+                  <label style={{ fontSize: 12, fontWeight: 600, color: "var(--fg-2)" }}>Organization</label>
+                  <div style={{ position: "relative", margin: "6px 0 20px" }}>
+                    <i className="ph ph-buildings" style={{ position: "absolute", left: 12, top: "50%", transform: "translateY(-50%)", color: "var(--fg-3)" }} />
+                    <input value={organization} onChange={(e) => setOrganization(e.target.value)} placeholder="Workspace name" style={{ width: "100%", padding: "11px 12px 11px 36px", border: "1px solid var(--border-2)", borderRadius: 9, background: "var(--surface)", color: "var(--fg)", fontSize: 13, fontFamily: "inherit", WebkitAppearance: "none", appearance: "none", outline: "none", boxSizing: "border-box" }} />
+                  </div>
+                </>
+              )}
               {loginErr && <div style={{ color: "var(--st-overdue)", fontSize: 12, marginBottom: 10 }}>{loginErr}</div>}
-              <button disabled={busy} onClick={() => loginAs(email, password)} className="cd-primary" style={{ width: "100%", padding: 12, border: "none", borderRadius: 9, background: "var(--primary)", color: "var(--primary-fg)", fontWeight: 600, fontSize: 13, cursor: "pointer", fontFamily: "inherit" }}>Sign in as Owner</button>
+              <button disabled={busy} onClick={() => loginAs(email, password)} className="cd-primary" style={{ width: "100%", padding: 12, border: "none", borderRadius: 9, background: "var(--primary)", color: "var(--primary-fg)", fontWeight: 600, fontSize: 13, cursor: "pointer", fontFamily: "inherit" }}>Sign in</button>
+              {showDemo && (
+                <>
               <div style={{ display: "flex", alignItems: "center", gap: 10, margin: "20px 0", color: "var(--fg-3)", fontSize: 12 }}><div style={{ flex: 1, height: 1, background: "var(--border)" }} />or continue as<div style={{ flex: 1, height: 1, background: "var(--border)" }} /></div>
               <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
                 {loginRoles.map((r) => (
@@ -291,6 +343,8 @@ export default function CadenceApp() {
                   </button>
                 ))}
               </div>
+                </>
+              )}
             </div>
           </div>
         </div>
@@ -302,14 +356,13 @@ export default function CadenceApp() {
     return <div data-theme={theme} style={{ minHeight: "100vh", display: "grid", placeItems: "center", color: "var(--fg-3)" }}>Loading…</div>;
   }
 
-  const slice = leads?.data || [];
-  const selCount = Object.keys(selected).filter((k) => selected[k]).length;
   const pages = leads?.pageCount || 1;
 
   return (
-    <div data-theme={theme} style={{ minHeight: "100vh", minWidth: 1440, background: "var(--bg)", color: "var(--fg)", fontFamily: "inherit", fontSize: 13, lineHeight: 1.45, WebkitFontSmoothing: "antialiased" }}>
+    <div data-theme={theme} className="cd-shell" style={{ minHeight: "100vh", background: "var(--bg)", color: "var(--fg)", fontFamily: "inherit", fontSize: 13, lineHeight: 1.45, WebkitFontSmoothing: "antialiased" }}>
+      {navOpen && <div className="cd-nav-overlay" onClick={() => setNavOpen(false)} style={{ position: "fixed", inset: 0, background: "rgba(8,11,16,.4)", zIndex: 45 }} />}
       <div style={{ display: "flex", minHeight: "100vh" }}>
-        <aside style={{ width: 236, flexShrink: 0, background: "var(--surface)", borderRight: "1px solid var(--border)", display: "flex", flexDirection: "column", position: "sticky", top: 0, height: "100vh" }}>
+        <aside className={`cd-sidebar${navOpen ? " is-open" : ""}`} style={{ width: 236, flexShrink: 0, background: "var(--surface)", borderRight: "1px solid var(--border)", display: "flex", flexDirection: "column", position: "sticky", top: 0, height: "100vh" }}>
           <div style={{ padding: "16px 18px", display: "flex", alignItems: "center", gap: 10, borderBottom: "1px solid var(--border)" }}>
             <span style={{ width: 30, height: 30, borderRadius: 8, background: "var(--primary)", color: "var(--primary-fg)", display: "grid", placeItems: "center" }}><i className="ph-bold ph-pulse" style={{ fontSize: 17 }} /></span>
             <div style={{ minWidth: 0 }}><div style={{ fontWeight: 700, letterSpacing: "-.01em", lineHeight: 1.1 }}>Cadence</div><div style={{ fontSize: 11, color: "var(--fg-3)", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{me.orgName}</div></div>
@@ -319,7 +372,7 @@ export default function CadenceApp() {
               <div key={sec.title} style={{ marginTop: 14 }}>
                 <div style={{ fontSize: 10, fontWeight: 600, letterSpacing: ".08em", textTransform: "uppercase", color: "var(--fg-3)", padding: "0 10px 6px" }}>{sec.title}</div>
                 {sec.items.map((it) => (
-                  <button key={it.key} onClick={() => go(it.key)} className={`cd-nav${it.active ? " is-active" : ""}`} style={{ display: "flex", alignItems: "center", gap: 11, width: "100%", padding: "8px 10px", marginBottom: 1, border: "none", borderRadius: 8, cursor: "pointer", fontFamily: "inherit", fontSize: 13, textAlign: "left", background: it.active ? "var(--primary-soft)" : "transparent", color: it.active ? "var(--primary)" : "var(--fg-2)", fontWeight: it.active ? 600 : 500 }}>
+                  <button key={it.key} onClick={() => { setNavOpen(false); go(it.key); }} className={`cd-nav${it.active ? " is-active" : ""}`} style={{ display: "flex", alignItems: "center", gap: 11, width: "100%", padding: "8px 10px", marginBottom: 1, border: "none", borderRadius: 8, cursor: "pointer", fontFamily: "inherit", fontSize: 13, textAlign: "left", background: it.active ? "var(--primary-soft)" : "transparent", color: it.active ? "var(--primary)" : "var(--fg-2)", fontWeight: it.active ? 600 : 500 }}>
                     <i className={it.icon} style={{ fontSize: 17, width: 18, flexShrink: 0 }} />
                     <span style={{ flex: 1, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{it.label}</span>
                     {it.badge ? <span style={{ fontSize: 10, fontWeight: 600, padding: "1px 6px", borderRadius: 20, background: "color-mix(in oklab,var(--st-overdue) 15%,transparent)", color: "var(--st-overdue)", fontFamily: MONO }}>{it.badge}</span> : null}
@@ -339,21 +392,24 @@ export default function CadenceApp() {
 
         <div style={{ flex: 1, minWidth: 0, display: "flex", flexDirection: "column" }}>
           <header style={{ height: 58, flexShrink: 0, borderBottom: "1px solid var(--border)", background: "color-mix(in oklab,var(--surface) 82%,transparent)", backdropFilter: "blur(8px)", position: "sticky", top: 0, zIndex: 30, display: "flex", alignItems: "center", gap: 14, padding: "0 20px" }}>
-            <div style={{ minWidth: 160, flexShrink: 0 }}>
+            <button type="button" className="cd-nav-toggle cd-iconbtn" onClick={() => setNavOpen(true)} title="Menu" style={{ width: 36, height: 36, border: "1px solid var(--border)", borderRadius: 9, background: "var(--surface-2)", color: "var(--fg-2)", cursor: "pointer", display: "none", placeItems: "center", flexShrink: 0 }}><i className="ph ph-list" style={{ fontSize: 18 }} /></button>
+            <div className="cd-header-title" style={{ minWidth: 160, flexShrink: 1 }}>
               <div style={{ fontWeight: 700, fontSize: 15, letterSpacing: "-.01em", whiteSpace: "nowrap" }}>{pageTitle}</div>
               <div style={{ fontSize: 11, color: "var(--fg-3)", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{pageSubtitle}</div>
             </div>
-            <div style={{ flex: 1, maxWidth: 420, minWidth: 240, margin: "0 auto", position: "relative" }}>
+            <div className="cd-header-search" style={{ flex: 1, maxWidth: 420, minWidth: 240, margin: "0 auto", position: "relative" }}>
               <i className="ph ph-magnifying-glass" style={{ position: "absolute", left: 12, top: "50%", transform: "translateY(-50%)", color: "var(--fg-3)", fontSize: 15 }} />
               <input type="text" name="lead-search" autoComplete="off" autoCorrect="off" autoCapitalize="off" spellCheck={false} value={search} onChange={(e) => { setSearch(e.target.value); setScreen("leads"); }} placeholder="Search leads, phone, email…" style={{ width: "100%", height: 36, padding: "8px 12px 8px 34px", border: "1px solid var(--border)", borderRadius: 9, background: "var(--surface-2)", color: "var(--fg)", fontSize: 13, fontFamily: "inherit", WebkitAppearance: "none", appearance: "none", outline: "none", boxSizing: "border-box" }} />
             </div>
-            <button onClick={() => openModal("newlead")} className="cd-primary" style={{ display: "flex", alignItems: "center", gap: 7, padding: "8px 13px", border: "none", borderRadius: 9, background: "var(--primary)", color: "var(--primary-fg)", fontWeight: 600, fontSize: 12.5, cursor: "pointer", fontFamily: "inherit", flexShrink: 0 }}><i className="ph-bold ph-plus" />New Lead</button>
+            {has("leads.create") && <button onClick={() => openModal("newlead")} className="cd-primary" style={{ display: "flex", alignItems: "center", gap: 7, padding: "8px 13px", border: "none", borderRadius: 9, background: "var(--primary)", color: "var(--primary-fg)", fontWeight: 600, fontSize: 12.5, cursor: "pointer", fontFamily: "inherit", flexShrink: 0 }}><i className="ph-bold ph-plus" />New Lead</button>}
             <div style={{ display: "flex", alignItems: "center", gap: 2, flexShrink: 0 }}>
+              {showDemo && has("staff.manage") && (
               <select value={me.id} onChange={(e) => switchUser(e.target.value)} title="Switch role" style={{ padding: "8px 10px", border: "1px solid var(--border)", borderRadius: 9, background: "var(--surface-2)", color: "var(--fg)", fontSize: 12, fontFamily: "inherit", cursor: "pointer", maxWidth: 150 }}>
                 {(boot?.staff || [{ id: me.id, name: me.name, role: me.roleName }]).map((s) => (
                   <option key={s.id} value={s.id}>{s.role} · {s.name}</option>
                 ))}
               </select>
+              )}
               <button onClick={() => setNotifOpen((v) => !v)} title="Notifications" className="cd-iconbtn" style={{ position: "relative", width: 36, height: 36, border: "1px solid var(--border)", borderRadius: 9, background: "var(--surface-2)", color: "var(--fg-2)", cursor: "pointer" }}>
                 <i className="ph ph-bell" style={{ fontSize: 16 }} />
                 {notifCount ? <span style={{ position: "absolute", top: -4, right: -4, minWidth: 16, height: 16, padding: "0 4px", borderRadius: 20, background: "var(--st-overdue)", color: "#fff", fontSize: 10, fontWeight: 600, display: "grid", placeItems: "center", fontFamily: MONO }}>{notifCount}</span> : null}
@@ -365,18 +421,28 @@ export default function CadenceApp() {
           <main className="cd-scroll" style={{ flex: 1, overflowY: "auto", padding: "22px 24px 60px" }}>
             {error && <div style={{ marginBottom: 12, padding: "10px 14px", borderRadius: 10, background: "color-mix(in oklab,var(--st-overdue) 12%,transparent)", color: "var(--st-overdue)", fontSize: 12.5 }}>{error}</div>}
 
-            {screen === "dashboard" && isOwner && dash && <OwnerDash dash={dash} onOpen={openLead} onPerf={() => go("perf")} />}
-            {screen === "dashboard" && !isOwner && dash && <StaffDash dash={dash} meId={me.id} onOpen={openLead} onFollow={(id) => openModal("followup", id)} />}
+            {screen === "dashboard" && isManager && dash && <OwnerDash dash={dash} onOpen={openLead} onPerf={() => go("perf")} />}
+            {screen === "dashboard" && !isManager && dash && <StaffDash dash={dash} meId={me.id} onOpen={openLead} onFollow={(id) => openModal("followup", id)} />}
             {screen === "leads" && (
               <LeadsTable
                 leads={leads} filters={filters} setFilters={(f) => { setFilters(f); setPage(1); }}
                 boot={boot!} selected={selected} setSelected={setSelected} sortCol={sortCol} sortDir={sortDir}
                 setSort={(c) => { setSortCol(c); setSortDir(sortCol === c && sortDir === "desc" ? "asc" : "desc"); }}
                 page={page} pages={pages} setPage={setPage} onOpen={openLead}
-                onBulk={async (action) => {
-                  const ids = Object.keys(selected).filter((k) => selected[k]);
-                  if (action === "export") { window.location.href = "/api/leads/export"; return; }
-                  await run(async () => { await api("/api/leads/bulk", { method: "POST", body: JSON.stringify({ ids, action: action === "assign" ? "assign" : action === "status" ? "status" : "close", assignedUserId: boot?.staff.find(s => s.roleKey === "staff")?.id, statusKey: "contacted", reason: "Other" }) }); setSelected({}); }, `${ids.length} leads updated`);
+                onSaveFilter={async (name) => {
+                  await api("/api/filters", { method: "POST", body: JSON.stringify({ name, flag: filters.flag, query: filters }) });
+                  await loadBoot();
+                  showToast("Filter saved");
+                }}
+                onDeleteFilter={async (id) => {
+                  await api(`/api/filters?id=${encodeURIComponent(id)}`, { method: "DELETE" });
+                  await loadBoot();
+                  showToast("Filter deleted");
+                }}
+                onBulk={(action) => {
+                  if (action === "export") { if (has("leads.export")) window.location.href = "/api/leads/export"; return; }
+                  setForm({ action, assignedUserId: boot?.staff.find(s => s.roleKey === "staff")?.id || "", statusKey: "contacted", reason: boot?.closeReasons[0]?.name || "Other", tag: "" });
+                  setModal("bulk");
                 }}
               />
             )}
@@ -386,18 +452,50 @@ export default function CadenceApp() {
                 onFollow={() => openModal("followup", detail.id)} onAssign={() => openModal("assign", detail.id)}
                 onConvert={() => openModal("convert", detail.id)} onClose={() => openModal("close", detail.id)}
                 onAppt={() => openModal("appointment", detail.id)}
+                onEdit={() => openModal("edit", detail.id)}
+                canAssign={has("leads.assign") || has("leads.reassign")}
+                canConvert={has("leads.convert") && detail.canConvert}
+                canClose={has("leads.edit") && detail.canClose}
+                canFollow={has("followups.create")}
+                canEditFu={has("followups.edit")}
+                canAppt={has("appointments.create") && Boolean(detail.canAppointment)}
+                canAudit={has("audit.view")}
+                canEdit={has("leads.edit")}
+                onEditFu={(f) => {
+                  setForm({
+                    fuId: f.id || "",
+                    method: f.method,
+                    result: f.result || boot?.followUpResults[0]?.name || "",
+                    notes: f.notes || "",
+                    when: toLocalInput(f.when),
+                    nextAt: toLocalInput(f.next),
+                    next: "1",
+                    status: detail.status.key,
+                  });
+                  setModalLeadId(detail.id);
+                  setModal("followup");
+                }}
+                onApptStatus={async (appointmentId, status) => { await run(async () => { await api(`/api/leads/${detail.id}/appointments`, { method: "PATCH", body: JSON.stringify({ appointmentId, status }) }); }, "Appointment updated"); }}
                 onInterested={() => run(async () => { await api(`/api/leads/${detail.id}/status`, { method: "POST", body: JSON.stringify({ statusKey: "interested" }) }); }, "Marked as interested", "ph ph-star", "var(--st-interested)")}
                 onReopen={() => run(async () => { await api(`/api/leads/${detail.id}/reopen`, { method: "POST" }); }, "Lead reopened", "ph ph-arrow-counter-clockwise", "var(--primary)")}
-                onCall={() => showToast("Calling " + detail.name + "…", "ph ph-phone")}
-                onSms={() => showToast("SMS composer opened", "ph ph-chat-circle", "var(--st-new)")}
+                onCall={() => {
+                  const p = (detail.phone || "").replace(/\D/g, "");
+                  if (p) window.location.href = "tel:" + p;
+                  showToast(p ? "Opening dialer…" : "No phone number", "ph ph-phone");
+                }}
+                onSms={() => {
+                  const p = (detail.phone || "").replace(/\D/g, "");
+                  if (p) window.location.href = "sms:" + p;
+                  showToast(p ? "Opening messages…" : "No phone number", "ph ph-chat-circle", "var(--st-new)");
+                }}
                 onWa={() => { window.open("https://wa.me/" + (detail.phone || "").replace(/\D/g, ""), "_blank"); showToast("WhatsApp opened", "ph ph-whatsapp-logo"); }}
               />
             )}
             {screen === "queue" && queue && <QueueView queue={queue} onOpen={openLead} onFollow={(id) => openModal("followup", id)} />}
             {screen === "perf" && dash && <PerfView staff={dash.staff} />}
-            {screen === "reports" && dash && <ReportsView dash={dash} />}
-            {screen === "config" && boot && <ConfigView boot={boot} onToggle={async (id, active) => { await api("/api/settings", { method: "PUT", body: JSON.stringify({ categoryId: id, active }) }); await loadBoot(); }} />}
-            {screen === "roles" && boot && <RolesView boot={boot} />}
+            {screen === "reports" && (reports || dash) && <ReportsView dash={reports || dash!} />}
+            {screen === "config" && boot && <ConfigView boot={boot} onToggle={async (id, active, kind) => { await api("/api/settings", { method: "PUT", body: JSON.stringify({ id, kind: kind || "category", active }) }); await loadBoot(); }} onAdd={() => openModal("config")} onSaveOrg={async (data) => { await api("/api/settings", { method: "PATCH", body: JSON.stringify(data) }); await loadBoot(); showToast("Settings saved"); }} />}
+            {screen === "roles" && boot && <RolesView boot={boot} roles={roleMatrix} onInvite={() => openModal("invite")} onToggleStaff={async (id, action) => { await api("/api/staff", { method: "PATCH", body: JSON.stringify({ staffId: id, action, strategy: "manager" }) }); await loadBoot(); }} onPerm={async (roleId, permissionKey, enabled) => { setRoleMatrix(await api("/api/roles", { method: "PATCH", body: JSON.stringify({ roleId, permissionKey, enabled }) })); }} />}
             {screen === "audit" && <AuditView items={audit} />}
           </main>
         </div>
@@ -416,10 +514,22 @@ export default function CadenceApp() {
                 const icon = n.type.includes("overdue") ? "ph-bold ph-warning-circle" : n.type.includes("converted") ? "ph ph-check-circle" : "ph ph-sparkle";
                 const color = n.type.includes("overdue") ? "var(--st-overdue)" : n.type.includes("converted") ? "var(--st-converted)" : "var(--st-new)";
                 return (
-                  <div key={n.id} onClick={() => n.leadId && openLead(n.leadId)} className="cd-notif" style={{ display: "flex", gap: 11, padding: "13px 18px", borderBottom: "1px solid var(--border)", cursor: "pointer", background: n.unread ? "color-mix(in oklab,var(--primary) 4%,transparent)" : "transparent" }}>
+                  <div key={n.id} onClick={async () => {
+                    if (n.unread) {
+                      setNotifs((prev) => prev.map((x) => x.id === n.id ? { ...x, unread: false } : x));
+                      await api("/api/notifications", { method: "PATCH", body: JSON.stringify({ id: n.id }) }).catch(() => loadNotifs());
+                    }
+                    if (n.leadId) openLead(n.leadId);
+                  }} className="cd-notif" style={{ display: "flex", gap: 11, padding: "13px 18px", borderBottom: "1px solid var(--border)", cursor: "pointer", background: n.unread ? "color-mix(in oklab,var(--primary) 4%,transparent)" : "transparent" }}>
                     <span style={{ width: 30, height: 30, borderRadius: 8, display: "grid", placeItems: "center", flexShrink: 0, color, background: statusBg(color) }}><i className={icon} style={{ fontSize: 15 }} /></span>
                     <div style={{ flex: 1, minWidth: 0 }}><div style={{ fontSize: 12.5, fontWeight: 500 }}>{n.title}</div><div style={{ fontSize: 11.5, color: "var(--fg-2)", marginTop: 1 }}>{n.body}</div><div style={{ fontSize: 10.5, color: "var(--fg-3)", marginTop: 3, fontFamily: MONO }}>{rel(n.createdAt)}</div></div>
-                    {n.unread ? <span style={{ width: 8, height: 8, borderRadius: "50%", background: "var(--primary)", flexShrink: 0, marginTop: 5 }} /> : null}
+                    {n.unread ? (
+                      <button type="button" onClick={async (e) => {
+                        e.stopPropagation();
+                        setNotifs((prev) => prev.map((x) => x.id === n.id ? { ...x, unread: false } : x));
+                        await api("/api/notifications", { method: "PATCH", body: JSON.stringify({ id: n.id }) }).catch(() => loadNotifs());
+                      }} style={{ border: "none", background: "none", color: "var(--primary)", fontSize: 10.5, fontWeight: 600, cursor: "pointer", fontFamily: "inherit", flexShrink: 0, marginTop: 2 }}>Mark read</button>
+                    ) : null}
                   </div>
                 );
               })}
@@ -433,7 +543,7 @@ export default function CadenceApp() {
           <div onClick={(e) => e.stopPropagation()} className="cd-scroll" style={{ width: modal === "newlead" || modal === "dup" ? 560 : modal === "convert" || modal === "close" || modal === "assign" ? (modal === "convert" ? 480 : 440) : 520, maxWidth: "100%", maxHeight: "88vh", overflowY: "auto", background: "var(--surface)", border: "1px solid var(--border)", borderRadius: 14, boxShadow: "var(--shadow-lg)", animation: "pop .2s" }}>
             <div style={{ padding: "16px 20px", borderBottom: "1px solid var(--border)", display: "flex", alignItems: "center", gap: 10, position: "sticky", top: 0, background: "var(--surface)", zIndex: 1 }}>
               <i className={modal === "convert" ? "ph ph-check-circle" : modal === "close" ? "ph ph-x-circle" : modal === "assign" ? "ph ph-user-switch" : modal === "appointment" ? "ph ph-calendar-plus" : "ph ph-phone"} style={{ color: modal === "convert" ? "var(--st-converted)" : modal === "close" ? "var(--st-overdue)" : "var(--primary)", fontSize: 18 }} />
-              <span style={{ fontWeight: 700, fontSize: 15 }}>{modal === "followup" ? "Add Follow-Up" : modal === "convert" ? "Convert Lead" : modal === "assign" ? "Assign Lead" : modal === "close" ? "Close Lead" : modal === "appointment" ? "Schedule Appointment" : modal === "dup" ? "Possible duplicate" : "New Lead"}</span>
+              <span style={{ fontWeight: 700, fontSize: 15 }}>{modal === "followup" ? (form.fuId ? "Edit Follow-Up" : "Add Follow-Up") : modal === "convert" ? "Convert Lead" : modal === "assign" ? "Assign Lead" : modal === "close" ? "Close Lead" : modal === "appointment" ? "Schedule Appointment" : modal === "dup" ? "Possible duplicate" : modal === "edit" ? "Edit Lead" : modal === "config" ? "Add configuration" : modal === "invite" ? "Invite staff" : modal === "bulk" ? "Bulk action" : "New Lead"}</span>
               <button onClick={() => setModal(null)} style={{ marginLeft: "auto", width: 30, height: 30, border: "none", borderRadius: 8, background: "var(--surface-2)", color: "var(--fg-2)", cursor: "pointer" }}><i className="ph ph-x" /></button>
             </div>
             <div style={{ padding: 20 }}>
@@ -441,17 +551,24 @@ export default function CadenceApp() {
                 <>
                   <div style={{ display: "flex", alignItems: "center", gap: 10, padding: "10px 12px", borderRadius: 9, background: "var(--surface-2)", marginBottom: 16 }}>
                     <span style={{ width: 32, height: 32, borderRadius: "50%", display: "grid", placeItems: "center", color: "#fff", fontSize: 11, fontWeight: 600, background: modalLead.assignee?.color || "var(--primary)" }}>{initials(modalLead.name)}</span>
-                    <div><div style={{ fontWeight: 600, fontSize: 13 }}>{modalLead.name}</div><div style={{ fontSize: 11, color: "var(--fg-3)" }}>{modalLead.category?.name} · Follow-up #{(modalLead.followUpCount || 0) + 1}</div></div>
+                    <div><div style={{ fontWeight: 600, fontSize: 13 }}>{modalLead.name}</div><div style={{ fontSize: 11, color: "var(--fg-3)" }}>{modalLead.category?.name} · {form.fuId ? "Correct existing follow-up" : `Follow-up #${(modalLead.followUpCount || 0) + 1}`}</div></div>
                   </div>
                   <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12 }}>
                     <div><label style={lbl}>Contact method</label><select value={form.method} onChange={(e) => setForm({ ...form, method: e.target.value })} style={inp}>{boot?.contactMethods.map((m) => <option key={m.id} value={m.name}>{m.name}</option>)}</select></div>
                     <div><label style={lbl}>Result</label><select value={form.result} onChange={(e) => setForm({ ...form, result: e.target.value })} style={inp}>{boot?.followUpResults.map((r) => <option key={r.name}>{r.name}</option>)}</select></div>
                   </div>
-                  <div style={{ marginTop: 12 }}><label style={lbl}>Notes</label><textarea value={form.notes} onChange={(e) => setForm({ ...form, notes: e.target.value })} rows={3} placeholder="What was discussed…" style={{ ...inp, resize: "vertical" }} /></div>
+                  <div style={{ marginTop: 12 }}><label style={lbl}>Notes / feedback</label><textarea value={form.notes} onChange={(e) => setForm({ ...form, notes: e.target.value })} rows={3} placeholder="What was discussed…" style={{ ...inp, resize: "vertical" }} /></div>
+                  {form.fuId ? (
+                    <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12, marginTop: 12 }}>
+                      <div><label style={lbl}>Date & time</label><input type="datetime-local" value={form.when || ""} onChange={(e) => setForm({ ...form, when: e.target.value })} style={inp} /></div>
+                      <div><label style={lbl}>Next follow-up</label><input type="datetime-local" value={form.nextAt || ""} onChange={(e) => setForm({ ...form, nextAt: e.target.value })} style={inp} /></div>
+                    </div>
+                  ) : (
                   <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12, marginTop: 12 }}>
                     <div><label style={lbl}>Next follow-up</label><select value={form.next} onChange={(e) => setForm({ ...form, next: e.target.value })} style={inp}>{[{ v: "0", l: "Today" }, { v: "1", l: "Tomorrow" }, { v: "3", l: "In 3 days" }, { v: "7", l: "In 1 week" }, { v: "14", l: "In 2 weeks" }].map((n) => <option key={n.v} value={n.v}>{n.l}</option>)}</select></div>
-                    <div><label style={lbl}>Status after</label><select value={form.status} onChange={(e) => setForm({ ...form, status: e.target.value })} style={inp}>{boot?.statuses.filter((s) => !s.isTerminal || s.key === "notconv").map((s) => <option key={s.key} value={s.key}>{s.name}</option>)}</select></div>
+                    <div><label style={lbl}>Status after</label><select value={form.status} onChange={(e) => setForm({ ...form, status: e.target.value })} style={inp}>{(boot?.statuses.filter((s) => !s.isTerminal || s.key === "notconv").filter((s) => !modalLead.allowedTransitions || s.key === modalLead.status.key || modalLead.allowedTransitions.includes(s.key))).map((s) => <option key={s.key} value={s.key}>{s.name}</option>)}</select></div>
                   </div>
+                  )}
                 </>
               )}
               {modal === "convert" && <div><div style={{ textAlign: "center", padding: "4px 0 14px" }}><span style={{ width: 52, height: 52, borderRadius: "50%", display: "inline-grid", placeItems: "center", background: "color-mix(in oklab,var(--st-converted) 15%,transparent)", color: "var(--st-converted)" }}><i className="ph-bold ph-check-circle" style={{ fontSize: 26 }} /></span><div style={{ fontWeight: 600, marginTop: 10 }}>Mark {modalLead?.name} as Converted?</div><div style={{ fontSize: 12, color: "var(--fg-3)" }}>This updates the pipeline, analytics and staff performance.</div></div>
@@ -480,6 +597,56 @@ export default function CadenceApp() {
                   <div><label style={lbl}>Source</label><select value={form.source} onChange={(e) => setForm({ ...form, source: e.target.value })} style={inp}>{boot?.sources.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}</select></div>
                   <div><label style={lbl}>Assign to</label><select value={form.staff} onChange={(e) => setForm({ ...form, staff: e.target.value })} style={inp}>{boot?.staff.filter(s => s.roleKey !== "owner").map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}</select></div>
                 </div>
+                {boot?.customFields?.map((cf) => (
+                  <div key={cf.id} style={{ marginTop: 12 }}><label style={lbl}>{cf.name}</label>
+                    {cf.fieldType === "textarea" ? <textarea value={form["cf_"+cf.id] || ""} onChange={(e) => setForm({ ...form, ["cf_"+cf.id]: e.target.value })} rows={2} style={{ ...inp, resize: "vertical" }} />
+                    : cf.fieldType === "select" ? <select value={form["cf_"+cf.id] || ""} onChange={(e) => setForm({ ...form, ["cf_"+cf.id]: e.target.value })} style={inp}>{cf.options.map((o) => <option key={o}>{o}</option>)}</select>
+                    : <input type={cf.fieldType === "number" ? "number" : cf.fieldType === "date" ? "date" : cf.fieldType === "email" ? "email" : "text"} value={form["cf_"+cf.id] || ""} onChange={(e) => setForm({ ...form, ["cf_"+cf.id]: e.target.value })} style={inp} />}
+                  </div>
+                ))}
+              </div>}
+              {modal === "edit" && <div>
+                <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12 }}>
+                  <div><label style={lbl}>Full name</label><input value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} style={inp} /></div>
+                  <div><label style={lbl}>Phone</label><input value={form.phone} onChange={(e) => setForm({ ...form, phone: e.target.value })} style={inp} /></div>
+                  <div><label style={lbl}>Email</label><input value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} style={inp} /></div>
+                  <div><label style={lbl}>Priority</label><select value={form.priority} onChange={(e) => setForm({ ...form, priority: e.target.value })} style={inp}>{["Low","Normal","High","Urgent"].map((p) => <option key={p}>{p}</option>)}</select></div>
+                  <div><label style={lbl}>Category</label><select value={form.cat} onChange={(e) => setForm({ ...form, cat: e.target.value })} style={inp}>{boot?.categories.filter(c => c.active).map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}</select></div>
+                  <div><label style={lbl}>Source</label><select value={form.source} onChange={(e) => setForm({ ...form, source: e.target.value })} style={inp}>{boot?.sources.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}</select></div>
+                </div>
+                <div style={{ marginTop: 12 }}><label style={lbl}>Message</label><textarea value={form.message} onChange={(e) => setForm({ ...form, message: e.target.value })} rows={3} style={{ ...inp, resize: "vertical" }} /></div>
+              </div>}
+              {modal === "config" && <div>
+                <label style={lbl}>Type</label>
+                <select value={form.kind} onChange={(e) => setForm({ ...form, kind: e.target.value })} style={inp}>
+                  <option value="category">Category</option>
+                  <option value="source">Source</option>
+                  <option value="status">Status</option>
+                  <option value="method">Contact method</option>
+                  <option value="custom_field">Custom field</option>
+                </select>
+                <div style={{ marginTop: 12 }}><label style={lbl}>Name</label><input value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} style={inp} /></div>
+                {(form.kind === "category" || form.kind === "status") && <div style={{ marginTop: 12 }}><label style={lbl}>Color</label><input value={form.color} onChange={(e) => setForm({ ...form, color: e.target.value })} style={inp} /></div>}
+                {form.kind === "custom_field" && <div style={{ marginTop: 12 }}><label style={lbl}>Field type</label><select value={form.fieldType || "text"} onChange={(e) => setForm({ ...form, fieldType: e.target.value })} style={inp}>{["text","number","email","phone","date","select","multiselect","checkbox","textarea"].map((t) => <option key={t}>{t}</option>)}</select></div>}
+              </div>}
+              {modal === "invite" && <div>
+                <div><label style={lbl}>Name</label><input value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} style={inp} /></div>
+                <div style={{ marginTop: 12 }}><label style={lbl}>Email</label><input value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} style={inp} /></div>
+                <div style={{ marginTop: 12 }}><label style={lbl}>Role</label><select value={form.roleKey} onChange={(e) => setForm({ ...form, roleKey: e.target.value })} style={inp}><option value="staff">Sales Agent</option><option value="admin">Manager</option><option value="viewer">Viewer</option></select></div>
+              </div>}
+              {modal === "bulk" && <div>
+                <label style={lbl}>Action</label>
+                <select value={form.action} onChange={(e) => setForm({ ...form, action: e.target.value })} style={inp}>
+                  {has("leads.assign") && <option value="assign">Assign</option>}
+                  {has("leads.edit") && <option value="status">Set status</option>}
+                  {has("leads.edit") && <option value="tag">Add tag</option>}
+                  {has("leads.edit") && <option value="close">Close</option>}
+                  {has("leads.delete") && <option value="archive">Archive</option>}
+                </select>
+                {form.action === "assign" && <div style={{ marginTop: 12 }}><label style={lbl}>Staff</label><select value={form.assignedUserId} onChange={(e) => setForm({ ...form, assignedUserId: e.target.value })} style={inp}>{boot?.staff.filter(s => s.roleKey !== "owner").map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}</select></div>}
+                {form.action === "status" && <div style={{ marginTop: 12 }}><label style={lbl}>Status</label><select value={form.statusKey} onChange={(e) => setForm({ ...form, statusKey: e.target.value })} style={inp}>{boot?.statuses.filter(s => !s.isTerminal).map((s) => <option key={s.key} value={s.key}>{s.name}</option>)}</select></div>}
+                {form.action === "close" && <div style={{ marginTop: 12 }}><label style={lbl}>Reason</label><select value={form.reason} onChange={(e) => setForm({ ...form, reason: e.target.value })} style={inp}>{boot?.closeReasons.map((r) => <option key={r.name}>{r.name}</option>)}</select></div>}
+                {form.action === "tag" && <div style={{ marginTop: 12 }}><label style={lbl}>Tag</label><input value={form.tag} onChange={(e) => setForm({ ...form, tag: e.target.value })} style={inp} /></div>}
               </div>}
               {modal === "dup" && <div>
                 <div style={{ display: "flex", gap: 10, padding: "11px 13px", borderRadius: 9, background: "color-mix(in oklab,var(--st-followup) 14%,transparent)", border: "1px solid color-mix(in oklab,var(--st-followup) 40%,transparent)", marginBottom: 14 }}>
@@ -502,12 +669,22 @@ export default function CadenceApp() {
                 <div style={{ display: "flex", gap: 10, marginTop: 20, justifyContent: "flex-end" }}>
                   <button onClick={() => setModal(null)} style={{ padding: "9px 16px", border: "1px solid var(--border-2)", borderRadius: 9, background: "var(--surface)", color: "var(--fg)", cursor: "pointer", fontFamily: "inherit", fontSize: 12.5, fontWeight: 500 }}>Cancel</button>
                   <button disabled={busy} onClick={() => {
-                    if (modal === "followup") run(async () => { await api(`/api/leads/${modalLeadId}/follow-ups`, { method: "POST", body: JSON.stringify({ method: form.method, result: form.result, notes: form.notes, next: form.next, statusKey: form.status }) }); }, "Follow-up recorded");
+                    if (modal === "followup") run(async () => {
+                      if (form.fuId) {
+                        await api(`/api/leads/${modalLeadId}/follow-ups`, { method: "PATCH", body: JSON.stringify({ followUpId: form.fuId, method: form.method, result: form.result, notes: form.notes, followUpAt: form.when || undefined, nextFollowUpAt: form.nextAt || null }) });
+                      } else {
+                        await api(`/api/leads/${modalLeadId}/follow-ups`, { method: "POST", body: JSON.stringify({ method: form.method, result: form.result, notes: form.notes, next: form.next, statusKey: form.status }) });
+                      }
+                    }, form.fuId ? "Follow-up updated" : "Follow-up recorded");
                     if (modal === "convert") run(async () => { await api(`/api/leads/${modalLeadId}/convert`, { method: "POST", body: JSON.stringify({ value: form.value, notes: form.notes, convertedAt: form.date }) }); }, (modalLead?.name || "Lead") + " marked as converted 🎉");
                     if (modal === "close") run(async () => { await api(`/api/leads/${modalLeadId}/close`, { method: "POST", body: JSON.stringify({ reason: form.reason }) }); }, "Lead closed", "ph ph-x-circle", "var(--st-closed)");
                     if (modal === "appointment") run(async () => { await api(`/api/leads/${modalLeadId}/appointments`, { method: "POST", body: JSON.stringify({ scheduledAt: form.when, notes: form.notes }) }); }, "Appointment scheduled", "ph ph-calendar-plus", "var(--st-appt)");
-                    if (modal === "newlead") run(async () => { await api("/api/leads", { method: "POST", body: JSON.stringify({ name: form.name, email: form.email, phone: form.phone, categoryId: form.cat, sourceId: form.source, assignedUserId: form.staff }) }); }, "Lead created and assigned");
-                  }} style={{ padding: "9px 18px", border: "none", borderRadius: 9, background: modal === "convert" ? "var(--st-converted)" : modal === "close" ? "var(--st-overdue)" : "var(--primary)", color: "#fff", cursor: "pointer", fontFamily: "inherit", fontSize: 12.5, fontWeight: 600 }}>{busy ? "Saving…" : modal === "followup" ? "Save Follow-Up" : modal === "convert" ? "Confirm Conversion" : modal === "close" ? "Close Lead" : modal === "appointment" ? "Schedule" : "Create Lead"}</button>
+                    if (modal === "newlead") run(async () => { await api("/api/leads", { method: "POST", body: JSON.stringify({ name: form.name, email: form.email, phone: form.phone, categoryId: form.cat, sourceId: form.source, assignedUserId: form.staff, customValues: (boot?.customFields || []).map((cf) => ({ customFieldId: cf.id, value: form["cf_"+cf.id] || "" })).filter((v) => v.value) }) }); }, "Lead created and assigned");
+                    if (modal === "edit") run(async () => { await api(`/api/leads/${modalLeadId}`, { method: "PATCH", body: JSON.stringify({ name: form.name, email: form.email, phone: form.phone, categoryId: form.cat, sourceId: form.source, priority: form.priority, message: form.message }) }); }, "Lead updated");
+                    if (modal === "config") run(async () => { await api("/api/settings", { method: "POST", body: JSON.stringify({ kind: form.kind, name: form.name, color: form.color, icon: form.icon, fieldType: form.fieldType }) }); await loadBoot(); }, "Configuration saved");
+                    if (modal === "invite") run(async () => { const r = await api<{ previewUrl?: string; mailSent?: boolean }>( "/api/staff", { method: "POST", body: JSON.stringify({ name: form.name, email: form.email, roleKey: form.roleKey }) }); await loadBoot(); if (r.previewUrl) showToast("Invite created — set-password link logged in development"); }, "Staff invited");
+                    if (modal === "bulk") run(async () => { const ids = Object.keys(selected).filter((k) => selected[k]); await api("/api/leads/bulk", { method: "POST", body: JSON.stringify({ ids, action: form.action, assignedUserId: form.assignedUserId, statusKey: form.statusKey, reason: form.reason, tag: form.tag }) }); setSelected({}); }, `${Object.keys(selected).filter((k) => selected[k]).length} leads updated`);
+                  }} style={{ padding: "9px 18px", border: "none", borderRadius: 9, background: modal === "convert" ? "var(--st-converted)" : modal === "close" ? "var(--st-overdue)" : "var(--primary)", color: "#fff", cursor: "pointer", fontFamily: "inherit", fontSize: 12.5, fontWeight: 600 }}>{busy ? "Saving…" : modal === "followup" ? (form.fuId ? "Save correction" : "Save Follow-Up") : modal === "convert" ? "Confirm Conversion" : modal === "close" ? "Close Lead" : modal === "appointment" ? "Schedule" : modal === "edit" ? "Save changes" : modal === "config" ? "Add" : modal === "invite" ? "Send invite" : modal === "bulk" ? "Apply" : "Create Lead"}</button>
                 </div>
               )}
             </div>
@@ -534,12 +711,12 @@ function OwnerDash({ dash, onOpen, onPerf }: { dash: Dash; onOpen: (id: string) 
     ["New Leads", String(c.newLeads), "ph-sparkle", "var(--st-new)", `${c.week} this week`, true],
     ["Follow-Ups Due", String(c.dueToday), "ph-list-checks", "var(--st-followup)", "due today", null],
     ["Overdue", String(c.overdue), "ph-warning-circle", "var(--st-overdue)", "needs action", false],
-    ["Appointments", String(c.appointments), "ph-calendar-check", "var(--st-appt)", `${c.week} this week`, true],
+    ["Appointments", String(c.appointments), "ph-calendar-check", "var(--st-appt)", `${c.appointmentsThisWeek || 0} this week`, true],
     ["Converted", String(c.converted), "ph-check-circle", "var(--st-converted)", `${dash.rates.conversion}%`, true],
   ] as const;
   return (
     <div style={{ animation: "fadeIn .3s" }}>
-      <div style={{ display: "grid", gridTemplateColumns: "repeat(6, minmax(148px, 1fr))", gap: 12 }}>
+      <div className="cd-kpi-grid" style={{ display: "grid", gridTemplateColumns: "repeat(6, minmax(148px, 1fr))", gap: 12 }}>
         {kpis.map((k) => (
           <div key={k[0]} style={{ ...card, padding: "14px 15px" }}>
             <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}><span style={{ fontSize: 11.5, color: "var(--fg-2)", fontWeight: 500 }}>{k[0]}</span><i className={"ph " + k[2]} style={{ fontSize: 16, color: k[3] }} /></div>
@@ -573,7 +750,7 @@ function OwnerDash({ dash, onOpen, onPerf }: { dash: Dash; onOpen: (id: string) 
           </div>
         </div>
       </div>
-      <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: 16, marginTop: 16 }}>
+      <div className="cd-triple-grid" style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: 16, marginTop: 16 }}>
         <div style={{ ...card, padding: 16 }}>
           <div style={{ fontWeight: 600, fontSize: 13.5, marginBottom: 12 }}>Lead source performance</div>
           {dash.sourceRows.slice(0, 5).map((s) => (
@@ -649,7 +826,7 @@ function StaffDash({ dash, meId, onOpen, onFollow }: { dash: Dash; meId: string;
   ];
   return (
     <div style={{ animation: "fadeIn .3s" }}>
-      <div style={{ display: "grid", gridTemplateColumns: "repeat(6, minmax(148px, 1fr))", gap: 12 }}>
+      <div className="cd-kpi-grid" style={{ display: "grid", gridTemplateColumns: "repeat(6, minmax(148px, 1fr))", gap: 12 }}>
         {kpis.map((k) => (
           <div key={k[0]} style={{ ...card, padding: "14px 15px" }}>
             <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}><span style={{ fontSize: 11.5, color: "var(--fg-2)", fontWeight: 500 }}>{k[0]}</span><i className={"ph " + k[2]} style={{ fontSize: 16, color: String(k[3]) }} /></div>
@@ -683,40 +860,67 @@ function StaffDash({ dash, meId, onOpen, onFollow }: { dash: Dash; meId: string;
   );
 }
 
-function LeadsTable({ leads, filters, setFilters, boot, selected, setSelected, sortCol, sortDir, setSort, page, pages, setPage, onOpen, onBulk }: {
+function LeadsTable({ leads, filters, setFilters, boot, selected, setSelected, sortCol, sortDir, setSort, page, pages, setPage, onOpen, onBulk, onSaveFilter, onDeleteFilter }: {
   leads: { data: LeadRow[]; total: number; page: number; pageCount: number } | null;
-  filters: { status: string; staff: string; category: string; flag: string };
-  setFilters: (f: typeof filters) => void; boot: Bootstrap;
+  filters: typeof emptyFilters;
+  setFilters: (f: typeof emptyFilters) => void; boot: Bootstrap;
   selected: Record<string, boolean>; setSelected: (s: Record<string, boolean>) => void;
   sortCol: string; sortDir: string; setSort: (c: string) => void;
   page: number; pages: number; setPage: (n: number) => void;
   onOpen: (id: string) => void; onBulk: (a: string) => void;
+  onSaveFilter: (name: string) => void; onDeleteFilter: (id: string) => void;
 }) {
+  const [saveName, setSaveName] = useState("Today's Hot Leads");
   const slice = leads?.data || [];
   const selCount = Object.keys(selected).filter((k) => selected[k]).length;
   const allSelected = slice.length > 0 && slice.every((l) => selected[l.id]);
   const cols = [{ l: "Lead", k: "name" }, { l: "Phone" }, { l: "Category" }, { l: "Source" }, { l: "Status" }, { l: "Assigned" }, { l: "Last contact" }, { l: "Next follow-up", k: "next" }, { l: "FU", k: "fu" }];
+  const cf = (boot.customFields || []).find((f) => f.id === filters.cfId);
   const sel = (v: string, on: (v: string) => void, opts: { v: string; l: string }[]) => (
     <select value={v} onChange={(e) => on(e.target.value)} style={{ padding: "7px 10px", border: "1px solid var(--border)", borderRadius: 8, background: "var(--surface)", color: "var(--fg)", fontSize: 12, fontFamily: "inherit", cursor: "pointer" }}>{opts.map((o) => <option key={o.v} value={o.v}>{o.l}</option>)}</select>
   );
+  const hasActive = Boolean(filters.status || filters.category || filters.staff || filters.source || filters.flag || filters.priority || filters.date || filters.cfId);
+  const pageNums = (() => {
+    if (pages <= 7) return Array.from({ length: pages }, (_, i) => i + 1);
+    const set = new Set([1, pages, page - 1, page, page + 1].filter((p) => p >= 1 && p <= pages));
+    return [...set].sort((a, b) => a - b);
+  })();
   return (
     <div style={{ animation: "fadeIn .3s" }}>
       <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", marginBottom: 12 }}>
         {sel(filters.status, (v) => setFilters({ ...filters, status: v }), [{ v: "", l: "All statuses" }, ...boot.statuses.map((s) => ({ v: s.key, l: s.name }))])}
         {sel(filters.category, (v) => setFilters({ ...filters, category: v }), [{ v: "", l: "All categories" }, ...boot.categories.map((c) => ({ v: c.id, l: c.name }))])}
         {sel(filters.staff, (v) => setFilters({ ...filters, staff: v }), [{ v: "", l: "All staff" }, ...boot.staff.map((s) => ({ v: s.id, l: s.name }))])}
+        {sel(filters.source, (v) => setFilters({ ...filters, source: v }), [{ v: "", l: "All sources" }, ...boot.sources.map((s) => ({ v: s.id, l: s.name }))])}
+        {sel(filters.priority, (v) => setFilters({ ...filters, priority: v }), [{ v: "", l: "All priorities" }, { v: "Urgent", l: "Urgent" }, { v: "High", l: "High" }, { v: "Normal", l: "Normal" }, { v: "Low", l: "Low" }])}
+        {sel(filters.date, (v) => setFilters({ ...filters, date: v }), [{ v: "", l: "Any date" }, { v: "today", l: "Created today" }, { v: "7d", l: "Last 7 days" }, { v: "30d", l: "Last 30 days" }])}
         {sel(filters.flag, (v) => setFilters({ ...filters, flag: v }), [{ v: "", l: "Any state" }, { v: "overdue", l: "Overdue" }, { v: "today", l: "Due today" }, { v: "converted", l: "Converted" }])}
-        {(filters.status || filters.category || filters.staff || filters.flag) ? <button onClick={() => setFilters({ status: "", staff: "", category: "", flag: "" })} style={{ padding: "7px 11px", border: "1px dashed var(--border-2)", borderRadius: 8, background: "none", color: "var(--fg-2)", fontSize: 12, cursor: "pointer", fontFamily: "inherit" }}><i className="ph ph-x" style={{ fontSize: 11 }} /> Clear</button> : null}
-        <div style={{ marginLeft: "auto", display: "flex", gap: 8, alignItems: "center" }}>
+        {(boot.customFields || []).length > 0 && sel(filters.cfId, (v) => setFilters({ ...filters, cfId: v, cfValue: "" }), [{ v: "", l: "Custom field" }, ...(boot.customFields || []).map((f) => ({ v: f.id, l: f.name }))])}
+        {cf && (cf.fieldType === "select" || cf.fieldType === "multiselect") && sel(filters.cfValue, (v) => setFilters({ ...filters, cfValue: v }), [{ v: "", l: "Any value" }, ...cf.options.map((o) => ({ v: o, l: o }))])}
+        {cf && cf.fieldType === "checkbox" && sel(filters.cfValue, (v) => setFilters({ ...filters, cfValue: v }), [{ v: "", l: "Any" }, { v: "true", l: "Yes" }, { v: "false", l: "No" }])}
+        {cf && !["select", "multiselect", "checkbox"].includes(cf.fieldType) && (
+          <input value={filters.cfValue} onChange={(e) => setFilters({ ...filters, cfValue: e.target.value })} placeholder={cf.name} type={cf.fieldType === "number" ? "number" : cf.fieldType === "date" ? "date" : cf.fieldType === "email" ? "email" : "text"} style={{ padding: "7px 10px", border: "1px solid var(--border)", borderRadius: 8, background: "var(--surface)", color: "var(--fg)", fontSize: 12, fontFamily: "inherit", minWidth: 140 }} />
+        )}
+        {hasActive ? <button onClick={() => setFilters({ ...emptyFilters })} style={{ padding: "7px 11px", border: "1px dashed var(--border-2)", borderRadius: 8, background: "none", color: "var(--fg-2)", fontSize: 12, cursor: "pointer", fontFamily: "inherit" }}><i className="ph ph-x" style={{ fontSize: 11 }} /> Clear</button> : null}
+        <div style={{ marginLeft: "auto", display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
+          <input value={saveName} onChange={(e) => setSaveName(e.target.value)} placeholder="Filter name" style={{ padding: "7px 10px", border: "1px solid var(--border)", borderRadius: 8, background: "var(--surface)", color: "var(--fg)", fontSize: 12, fontFamily: "inherit", width: 150 }} />
+          <button onClick={() => onSaveFilter(saveName.trim() || "Untitled filter")} style={{ padding: "7px 11px", border: "1px solid var(--primary)", borderRadius: 8, background: "var(--primary-soft)", color: "var(--primary)", fontSize: 12, cursor: "pointer", fontFamily: "inherit", fontWeight: 600 }}>Save Filter</button>
           <span style={{ fontSize: 11, color: "var(--fg-3)", fontFamily: MONO }}>{leads?.total || 0} leads</span>
           <button onClick={() => onBulk("export")} className="cd-export" style={{ padding: "7px 11px", border: "1px solid var(--border)", borderRadius: 8, background: "var(--surface)", color: "var(--fg-2)", fontSize: 12, cursor: "pointer", fontFamily: "inherit" }}><i className="ph ph-download-simple" /> Export</button>
         </div>
       </div>
       <div style={{ display: "flex", gap: 7, flexWrap: "wrap", marginBottom: 12 }}>
         <span style={{ fontSize: 11, color: "var(--fg-3)", alignSelf: "center" }}>Saved:</span>
-        {[{ name: "My Overdue", flag: "overdue" }, { name: "Due Today", flag: "today" }, { name: "Converted", flag: "converted" }].map((sf) => {
-          const active = filters.flag === sf.flag;
-          return <button key={sf.flag} onClick={() => setFilters({ ...filters, flag: active ? "" : sf.flag })} style={{ padding: "5px 11px", border: `1px solid ${active ? "var(--primary)" : "var(--border)"}`, borderRadius: 20, background: active ? "var(--primary-soft)" : "var(--surface)", color: active ? "var(--primary)" : "var(--fg-2)", fontSize: 11.5, cursor: "pointer", fontFamily: "inherit", fontWeight: 500 }}><i className="ph ph-bookmark-simple" style={{ fontSize: 11 }} /> {sf.name}</button>;
+        {(boot.savedFilters && boot.savedFilters.length ? boot.savedFilters : [{ id: "overdue", name: "My Overdue", flag: "overdue", query: { flag: "overdue" } }, { id: "today", name: "Due Today", flag: "today", query: { flag: "today" } }, { id: "converted", name: "Converted", flag: "converted", query: { flag: "converted" } }]).map((sf) => {
+          const q = { ...emptyFilters, ...(sf.query || {}), flag: sf.query?.flag || sf.flag || "" };
+          const active = JSON.stringify({ ...filters, flag: filters.flag }) === JSON.stringify(q) || (filters.flag && filters.flag === (sf.query?.flag || sf.flag) && !filters.status && !filters.cfId);
+          const persisted = Boolean(boot.savedFilters?.some((x) => x.id === sf.id));
+          return (
+            <span key={sf.id || sf.flag} style={{ display: "inline-flex", alignItems: "center", gap: 4 }}>
+              <button onClick={() => setFilters(active ? { ...emptyFilters } : { ...emptyFilters, ...q })} style={{ padding: "5px 11px", border: `1px solid ${active ? "var(--primary)" : "var(--border)"}`, borderRadius: 20, background: active ? "var(--primary-soft)" : "var(--surface)", color: active ? "var(--primary)" : "var(--fg-2)", fontSize: 11.5, cursor: "pointer", fontFamily: "inherit", fontWeight: 500 }}><i className="ph ph-bookmark-simple" style={{ fontSize: 11 }} /> {sf.name}</button>
+              {persisted ? <button type="button" title="Delete filter" onClick={() => onDeleteFilter(sf.id)} style={{ width: 22, height: 22, border: "1px solid var(--border)", borderRadius: "50%", background: "var(--surface)", color: "var(--fg-3)", cursor: "pointer" }}><i className="ph ph-x" style={{ fontSize: 10 }} /></button> : null}
+            </span>
+          );
         })}
       </div>
       {selCount > 0 && (
@@ -767,8 +971,11 @@ function LeadsTable({ leads, filters, setFilters, boot, selected, setSelected, s
           <span style={{ fontSize: 11.5, color: "var(--fg-3)" }}>Showing {leads?.total ? (page - 1) * PAGE_SIZE + 1 : 0}–{Math.min(page * PAGE_SIZE, leads?.total || 0)} of {leads?.total || 0}</span>
           <div style={{ display: "flex", gap: 4 }}>
             <button onClick={() => setPage(Math.max(1, page - 1))} style={{ width: 30, height: 30, border: "1px solid var(--border)", borderRadius: 8, background: "var(--surface)", color: "var(--fg-2)", cursor: "pointer" }}><i className="ph ph-caret-left" /></button>
-            {Array.from({ length: pages }, (_, i) => i + 1).map((p) => (
-              <button key={p} onClick={() => setPage(p)} style={{ minWidth: 30, height: 30, padding: "0 8px", border: `1px solid ${p === page ? "var(--primary)" : "var(--border)"}`, borderRadius: 8, background: p === page ? "var(--primary)" : "var(--surface)", color: p === page ? "var(--primary-fg)" : "var(--fg-2)", cursor: "pointer", fontFamily: MONO, fontSize: 12, fontWeight: p === page ? 600 : 400 }}>{p}</button>
+            {pageNums.map((p, i) => (
+              <Fragment key={p}>
+                {i > 0 && pageNums[i] - pageNums[i - 1] > 1 ? <span style={{ color: "var(--fg-3)", padding: "0 4px" }}>…</span> : null}
+                <button onClick={() => setPage(p)} style={{ minWidth: 30, height: 30, padding: "0 8px", border: `1px solid ${p === page ? "var(--primary)" : "var(--border)"}`, borderRadius: 8, background: p === page ? "var(--primary)" : "var(--surface)", color: p === page ? "var(--primary-fg)" : "var(--fg-2)", cursor: "pointer", fontFamily: MONO, fontSize: 12, fontWeight: p === page ? 600 : 400 }}>{p}</button>
+              </Fragment>
             ))}
             <button onClick={() => setPage(Math.min(pages, page + 1))} style={{ width: 30, height: 30, border: "1px solid var(--border)", borderRadius: 8, background: "var(--surface)", color: "var(--fg-2)", cursor: "pointer" }}><i className="ph ph-caret-right" /></button>
           </div>
@@ -778,10 +985,13 @@ function LeadsTable({ leads, filters, setFilters, boot, selected, setSelected, s
   );
 }
 
-function LeadDetailView({ lead, tab, setTab, onBack, onFollow, onAssign, onConvert, onClose, onAppt, onInterested, onReopen, onCall, onSms, onWa }: {
+function LeadDetailView({ lead, tab, setTab, onBack, onFollow, onAssign, onConvert, onClose, onAppt, onInterested, onReopen, onCall, onSms, onWa, onEdit, canAssign, canConvert, canClose, canFollow, canAppt, canAudit, canEdit, canEditFu, onEditFu, onApptStatus }: {
   lead: LeadDetail; tab: string; setTab: (t: string) => void; onBack: () => void;
   onFollow: () => void; onAssign: () => void; onConvert: () => void; onClose: () => void; onAppt: () => void;
   onInterested: () => void; onReopen: () => void; onCall: () => void; onSms: () => void; onWa: () => void;
+  onEdit?: () => void; canAssign?: boolean; canConvert?: boolean; canClose?: boolean; canFollow?: boolean; canAppt?: boolean; canAudit?: boolean; canEdit?: boolean;
+  canEditFu?: boolean; onEditFu?: (f: LeadDetail["followUps"][number]) => void;
+  onApptStatus?: (id: string, status: string) => void;
 }) {
   const facts = [
     ["Lead ID", lead.publicId], ["Category", lead.category?.name || "—"], ["Source", lead.source?.name || "—"],
@@ -794,7 +1004,7 @@ function LeadDetailView({ lead, tab, setTab, onBack, onFollow, onAssign, onConve
   return (
     <div style={{ animation: "fadeIn .3s" }}>
       <button onClick={onBack} className="cd-ghost" style={{ border: "none", background: "none", color: "var(--fg-2)", cursor: "pointer", fontFamily: "inherit", fontSize: 12, display: "flex", alignItems: "center", gap: 5, marginBottom: 12 }}><i className="ph ph-arrow-left" /> Back to leads</button>
-      <div style={{ display: "grid", gridTemplateColumns: "1fr 320px", gap: 16, alignItems: "start" }}>
+      <div className="cd-detail-grid" style={{ display: "grid", gridTemplateColumns: "1fr 320px", gap: 16, alignItems: "start" }}>
         <div>
           <div style={{ ...card, padding: 18 }}>
             {lead.overdue && <div style={{ display: "flex", alignItems: "center", gap: 8, padding: "8px 12px", marginBottom: 14, borderRadius: 9, background: "color-mix(in oklab,var(--st-overdue) 12%,transparent)", color: "var(--st-overdue)", fontWeight: 600, fontSize: 12 }}><i className="ph-bold ph-warning-circle" />Follow-up overdue — was due {fmtDate(lead.nextFollowUpAt)}</div>}
@@ -819,11 +1029,12 @@ function LeadDetailView({ lead, tab, setTab, onBack, onFollow, onAssign, onConve
               <button onClick={onSms} style={actBtn}><i className="ph ph-chat-circle" style={{ color: "var(--st-new)" }} />SMS</button>
               <button onClick={onWa} style={actBtn}><i className="ph ph-whatsapp-logo" style={{ color: "var(--st-converted)" }} />WhatsApp</button>
               <div style={{ flex: 1 }} />
-              <button onClick={onFollow} className="cd-primary" style={{ display: "flex", alignItems: "center", gap: 6, padding: "8px 13px", border: "none", borderRadius: 8, background: "var(--primary)", color: "var(--primary-fg)", cursor: "pointer", fontFamily: "inherit", fontSize: 12, fontWeight: 600 }}><i className="ph-bold ph-plus" />Add Follow-Up</button>
+              {canEdit && <button onClick={onEdit} style={{ display: "flex", alignItems: "center", gap: 6, padding: "8px 13px", border: "1px solid var(--border)", borderRadius: 8, background: "var(--surface-2)", color: "var(--fg)", cursor: "pointer", fontFamily: "inherit", fontSize: 12, fontWeight: 600 }}><i className="ph ph-pencil-simple" />Edit</button>}
+              {canFollow && <button onClick={onFollow} className="cd-primary" style={{ display: "flex", alignItems: "center", gap: 6, padding: "8px 13px", border: "none", borderRadius: 8, background: "var(--primary)", color: "var(--primary-fg)", cursor: "pointer", fontFamily: "inherit", fontSize: 12, fontWeight: 600 }}><i className="ph-bold ph-plus" />Add Follow-Up</button>}
             </div>
           </div>
           <div style={{ display: "flex", gap: 2, margin: "16px 0 0", borderBottom: "1px solid var(--border)" }}>
-            {[{ id: "timeline", l: "Timeline", n: lead.timeline.length }, { id: "followups", l: "Follow-Ups", n: lead.followUps.length }, { id: "audit", l: "Audit", n: 0 }].map((t) => (
+            {[{ id: "timeline", l: "Timeline", n: lead.timeline.length }, { id: "followups", l: "Follow-Ups", n: lead.followUps.length }, ...(canAudit ? [{ id: "audit", l: "Audit", n: 0 }] : [])].map((t) => (
               <button key={t.id} onClick={() => setTab(t.id)} style={{ padding: "9px 14px", border: "none", background: "none", cursor: "pointer", fontFamily: "inherit", fontSize: 12.5, fontWeight: 600, color: tab === t.id ? "var(--fg)" : "var(--fg-3)", borderBottom: `2px solid ${tab === t.id ? "var(--primary)" : "transparent"}` }}>{t.l} {t.n ? <span style={{ fontFamily: MONO, color: "var(--fg-3)", fontWeight: 400 }}>{t.n}</span> : null}</button>
             ))}
           </div>
@@ -849,7 +1060,7 @@ function LeadDetailView({ lead, tab, setTab, onBack, onFollow, onAssign, onConve
               {lead.followUps.length === 0 && <div style={{ padding: 32, textAlign: "center", color: "var(--fg-3)" }}><i className="ph ph-phone-slash" style={{ fontSize: 30, opacity: 0.5 }} /><div style={{ marginTop: 10, fontSize: 12.5 }}>No follow-ups recorded yet.</div></div>}
               {[...lead.followUps].reverse().map((f) => (
                 <div key={f.seq} style={{ border: "1px solid var(--border)", borderRadius: 10, padding: 13, marginBottom: 10, background: "var(--surface-2)" }}>
-                  <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 7 }}><span style={{ fontSize: 11, fontWeight: 700, fontFamily: MONO, padding: "2px 8px", borderRadius: 6, background: "var(--primary-soft)", color: "var(--primary)" }}>FU #{f.seq}</span><span style={{ display: "inline-flex", alignItems: "center", gap: 5, fontSize: 12, fontWeight: 600 }}><i className={f.methodIcon} style={{ color: "var(--fg-2)" }} />{f.method}</span><span style={{ marginLeft: "auto", fontSize: 11, color: "var(--fg-3)", fontFamily: MONO }}>{fmtDateTime(f.when)}</span></div>
+                  <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 7 }}><span style={{ fontSize: 11, fontWeight: 700, fontFamily: MONO, padding: "2px 8px", borderRadius: 6, background: "var(--primary-soft)", color: "var(--primary)" }}>FU #{f.seq}</span><span style={{ display: "inline-flex", alignItems: "center", gap: 5, fontSize: 12, fontWeight: 600 }}><i className={f.methodIcon} style={{ color: "var(--fg-2)" }} />{f.method}</span><span style={{ marginLeft: "auto", fontSize: 11, color: "var(--fg-3)", fontFamily: MONO }}>{fmtDateTime(f.when)}</span>{canEditFu && f.id && onEditFu ? <button type="button" onClick={() => onEditFu(f)} style={{ ...chipBtn, padding: "3px 8px", fontSize: 11 }}>Edit</button> : null}</div>
                   <div style={{ fontSize: 12 }}><span style={{ color: "var(--fg-3)" }}>Result:</span> <span style={{ fontWeight: 600 }}>{f.result}</span></div>
                   {f.notes ? <div style={{ fontSize: 12, color: "var(--fg-2)", marginTop: 4 }}>{f.notes}</div> : null}
                   <div style={{ fontSize: 10.5, color: "var(--fg-3)", marginTop: 7, display: "flex", gap: 12 }}><span>By {f.staff}</span>{f.next ? <span>Next: {fmtDateTime(f.next)}</span> : null}</div>
@@ -879,13 +1090,25 @@ function LeadDetailView({ lead, tab, setTab, onBack, onFollow, onAssign, onConve
           <div style={{ ...card, padding: 16 }}>
             <div style={{ fontSize: 11, fontWeight: 600, letterSpacing: ".05em", textTransform: "uppercase", color: "var(--fg-3)", marginBottom: 11 }}>Actions</div>
             <div style={{ display: "flex", flexDirection: "column", gap: 7 }}>
-              <button onClick={onAssign} className="cd-sidebtn" style={sideBtn}><i className="ph ph-user-switch" style={{ color: "var(--fg-2)" }} />Assign / Reassign</button>
-              <button onClick={onAppt} className="cd-sidebtn" style={sideBtn}><i className="ph ph-calendar-plus" style={{ color: "var(--st-appt)" }} />Schedule Appointment</button>
-              <button onClick={onInterested} className="cd-sidebtn" style={sideBtn}><i className="ph ph-star" style={{ color: "var(--st-interested)" }} />Mark Interested</button>
-              {lead.canConvert && <button onClick={onConvert} className="cd-convert" style={{ ...sideBtn, padding: "10px 12px", border: "none", background: "var(--st-converted)", color: "#fff", fontWeight: 600 }}><i className="ph-bold ph-check-circle" />Mark as Converted</button>}
-              {lead.canClose && <button onClick={onClose} className="cd-closebtn" style={{ ...sideBtn, color: "var(--st-overdue)" }}><i className="ph ph-x-circle" />Close Lead</button>}
+              {canAssign && <button onClick={onAssign} className="cd-sidebtn" style={sideBtn}><i className="ph ph-user-switch" style={{ color: "var(--fg-2)" }} />Assign / Reassign</button>}
+              {canAppt && <button onClick={onAppt} className="cd-sidebtn" style={sideBtn}><i className="ph ph-calendar-plus" style={{ color: "var(--st-appt)" }} />Schedule Appointment</button>}
+              {lead.allowedTransitions?.includes("interested") && <button onClick={onInterested} className="cd-sidebtn" style={sideBtn}><i className="ph ph-star" style={{ color: "var(--st-interested)" }} />Mark Interested</button>}
+              {canConvert && <button onClick={onConvert} className="cd-convert" style={{ ...sideBtn, padding: "10px 12px", border: "none", background: "var(--st-converted)", color: "#fff", fontWeight: 600 }}><i className="ph-bold ph-check-circle" />Mark as Converted</button>}
+              {canClose && <button onClick={onClose} className="cd-closebtn" style={{ ...sideBtn, color: "var(--st-overdue)" }}><i className="ph ph-x-circle" />Close Lead</button>}
               {lead.canReopen && <button onClick={onReopen} style={sideBtn}><i className="ph ph-arrow-counter-clockwise" style={{ color: "var(--primary)" }} />Reopen Lead</button>}
             </div>
+            {lead.appointments && lead.appointments.length > 0 && onApptStatus && (
+              <div style={{ marginTop: 12 }}>
+                {lead.appointments.slice(0, 3).map((a) => (
+                  <div key={a.id} style={{ display: "flex", gap: 6, marginTop: 6, alignItems: "center" }}>
+                    <span style={{ fontSize: 11, color: "var(--fg-3)", flex: 1 }}>{fmtDate(a.scheduledAt)} · {a.status}</span>
+                    {["Confirmed","Completed","Cancelled","No Show"].map((st) => (
+                      <button key={st} onClick={() => onApptStatus(a.id, st)} style={{ ...chipBtn, padding: "3px 7px", fontSize: 10 }}>{st}</button>
+                    ))}
+                  </div>
+                ))}
+              </div>
+            )}
           </div>
         </div>
       </div>
@@ -904,7 +1127,7 @@ function QueueView({ queue, onOpen, onFollow }: { queue: { overdue: LeadRow[]; t
     { title: "Recently Completed", icon: "ph-check-circle", color: "var(--st-converted)", items: queue.completed, headBg: "transparent" },
   ];
   return (
-    <div style={{ animation: "fadeIn .3s", display: "grid", gridTemplateColumns: "repeat(2,1fr)", gap: 16 }}>
+    <div className="cd-queue-grid" style={{ animation: "fadeIn .3s", display: "grid", gridTemplateColumns: "repeat(2,1fr)", gap: 16 }}>
       {buckets.map((q) => (
         <div key={q.title} style={{ ...card, overflow: "hidden" }}>
           <div style={{ padding: "13px 16px", borderBottom: "1px solid var(--border)", display: "flex", alignItems: "center", gap: 8, background: q.headBg }}><i className={"ph " + q.icon} style={{ color: q.color }} /><span style={{ fontWeight: 600, fontSize: 13.5 }}>{q.title}</span><span style={{ marginLeft: "auto", fontSize: 11, fontWeight: 600, padding: "2px 9px", borderRadius: 20, color: q.color, background: statusBg(q.color), fontFamily: MONO }}>{q.items.length}</span></div>
@@ -988,22 +1211,30 @@ const thL: React.CSSProperties = { textAlign: "left", fontSize: 10.5, textTransf
 const thR: React.CSSProperties = { textAlign: "right", fontSize: 10.5, textTransform: "uppercase", color: "var(--fg-3)" };
 const tdR: React.CSSProperties = { textAlign: "right", fontFamily: "var(--font-plex-mono), 'IBM Plex Mono', monospace", fontSize: 12 };
 
-function ConfigView({ boot, onToggle }: { boot: Bootstrap; onToggle: (id: string, active: boolean) => void }) {
+function ConfigView({ boot, onToggle, onAdd, onSaveOrg }: {
+  boot: Bootstrap;
+  onToggle: (id: string, active: boolean, kind?: "category" | "source" | "status" | "method") => void;
+  onAdd: () => void;
+  onSaveOrg: (data: { maxFollowUps?: number; followUpClosePolicy?: string; timezone?: string }) => void;
+}) {
+  const [maxFu, setMaxFu] = useState(String(boot.org.maxFollowUps));
+  const [policy, setPolicy] = useState(boot.org.followUpClosePolicy || "confirm");
+  const [tz, setTz] = useState(boot.org.timezone || "America/New_York");
   return (
     <div style={{ animation: "fadeIn .3s", display: "grid", gridTemplateColumns: "1fr 1fr", gap: 16 }}>
       <div style={{ ...card, overflow: "hidden" }}>
-        <div style={{ padding: "14px 16px", borderBottom: "1px solid var(--border)", display: "flex", alignItems: "center" }}><span style={{ fontWeight: 600, fontSize: 13.5 }}>Lead Categories</span><button style={{ marginLeft: "auto", fontSize: 11.5, color: "var(--primary)", border: "none", background: "none", cursor: "pointer", fontFamily: "inherit", fontWeight: 600 }}>+ Add</button></div>
+        <div style={{ padding: "14px 16px", borderBottom: "1px solid var(--border)", display: "flex", alignItems: "center" }}><span style={{ fontWeight: 600, fontSize: 13.5 }}>Lead Categories</span><button onClick={onAdd} style={{ marginLeft: "auto", fontSize: 11.5, color: "var(--primary)", border: "none", background: "none", cursor: "pointer", fontFamily: "inherit", fontWeight: 600 }}>+ Add</button></div>
         {boot.categories.map((c) => (
           <div key={c.id} style={{ display: "flex", alignItems: "center", gap: 11, padding: "11px 16px", borderBottom: "1px solid var(--border)" }}>
             <i className="ph ph-dots-six-vertical" style={{ color: "var(--fg-3)", cursor: "grab" }} />
             <span style={{ width: 12, height: 12, borderRadius: 4, background: c.color }} />
             <div style={{ flex: 1 }}><div style={{ fontSize: 12.5, fontWeight: 500 }}>{c.name}</div><div style={{ fontSize: 10.5, color: "var(--fg-3)" }}>{c.websiteName} · {c.count || 0} leads</div></div>
-            <button onClick={() => onToggle(c.id, !c.active)} style={{ width: 38, height: 22, borderRadius: 20, border: "none", cursor: "pointer", position: "relative", background: c.active ? "var(--primary)" : "var(--border-2)", transition: ".15s" }}><span style={{ position: "absolute", top: 2, left: c.active ? 18 : 2, width: 18, height: 18, borderRadius: "50%", background: "#fff", transition: ".15s" }} /></button>
+            <button onClick={() => onToggle(c.id, !c.active, "category")} style={{ width: 38, height: 22, borderRadius: 20, border: "none", cursor: "pointer", position: "relative", background: c.active ? "var(--primary)" : "var(--border-2)", transition: ".15s" }}><span style={{ position: "absolute", top: 2, left: c.active ? 18 : 2, width: 18, height: 18, borderRadius: "50%", background: "#fff", transition: ".15s" }} /></button>
           </div>
         ))}
       </div>
       <div style={{ ...card, overflow: "hidden" }}>
-        <div style={{ padding: "14px 16px", borderBottom: "1px solid var(--border)", display: "flex", alignItems: "center" }}><span style={{ fontWeight: 600, fontSize: 13.5 }}>Lead Statuses</span><button style={{ marginLeft: "auto", fontSize: 11.5, color: "var(--primary)", border: "none", background: "none", cursor: "pointer", fontFamily: "inherit", fontWeight: 600 }}>+ Add</button></div>
+        <div style={{ padding: "14px 16px", borderBottom: "1px solid var(--border)", display: "flex", alignItems: "center" }}><span style={{ fontWeight: 600, fontSize: 13.5 }}>Lead Statuses</span><button onClick={onAdd} style={{ marginLeft: "auto", fontSize: 11.5, color: "var(--primary)", border: "none", background: "none", cursor: "pointer", fontFamily: "inherit", fontWeight: 600 }}>+ Add</button></div>
         {boot.statuses.map((s) => (
           <div key={s.id} style={{ display: "flex", alignItems: "center", gap: 11, padding: "11px 16px", borderBottom: "1px solid var(--border)" }}>
             <i className="ph ph-dots-six-vertical" style={{ color: "var(--fg-3)", cursor: "grab" }} />
@@ -1012,22 +1243,53 @@ function ConfigView({ boot, onToggle }: { boot: Bootstrap; onToggle: (id: string
           </div>
         ))}
       </div>
+      <div style={{ ...card, overflow: "hidden" }}>
+        <div style={{ padding: "14px 16px", borderBottom: "1px solid var(--border)", display: "flex", alignItems: "center" }}><span style={{ fontWeight: 600, fontSize: 13.5 }}>Sources</span><button onClick={onAdd} style={{ marginLeft: "auto", fontSize: 11.5, color: "var(--primary)", border: "none", background: "none", cursor: "pointer", fontFamily: "inherit", fontWeight: 600 }}>+ Add</button></div>
+        {boot.sources.map((s) => (
+          <div key={s.id} style={{ display: "flex", alignItems: "center", gap: 11, padding: "11px 16px", borderBottom: "1px solid var(--border)" }}>
+            <div style={{ flex: 1, fontSize: 12.5, fontWeight: 500 }}>{s.name}</div>
+          </div>
+        ))}
+      </div>
+      <div style={{ ...card, padding: 16 }}>
+        <div style={{ fontWeight: 600, fontSize: 13.5, marginBottom: 12 }}>Follow-up rules</div>
+        <label style={lbl}>Organization timezone</label>
+        <input value={tz} onChange={(e) => setTz(e.target.value)} style={inp} />
+        <div style={{ marginTop: 12 }}><label style={lbl}>Maximum follow-ups</label><input type="number" min={1} max={20} value={maxFu} onChange={(e) => setMaxFu(e.target.value)} style={inp} /></div>
+        <div style={{ marginTop: 12 }}><label style={lbl}>After maximum</label>
+          <select value={policy} onChange={(e) => setPolicy(e.target.value)} style={inp}>
+            <option value="auto">Close automatically</option>
+            <option value="confirm">Require staff confirmation</option>
+            <option value="manager">Require manager confirmation</option>
+          </select>
+        </div>
+        <button onClick={() => onSaveOrg({ timezone: tz, maxFollowUps: Number(maxFu), followUpClosePolicy: policy })} className="cd-primary" style={{ marginTop: 14, padding: "8px 13px", border: "none", borderRadius: 8, background: "var(--primary)", color: "var(--primary-fg)", cursor: "pointer", fontFamily: "inherit", fontSize: 12, fontWeight: 600 }}>Save rules</button>
+        <div style={{ fontSize: 11, color: "var(--fg-3)", marginTop: 10 }}>Contact methods: {boot.contactMethods.map((m) => m.name).join(" · ")}</div>
+      </div>
     </div>
   );
 }
 
-function RolesView({ boot }: { boot: Bootstrap; roles: { roles: string[]; matrix: { group: string; perms: { key: string; cells: boolean[] }[] }[] } | null }) {
+function RolesView({ boot, roles, onInvite, onToggleStaff, onPerm }: {
+  boot: Bootstrap;
+  roles: { roles: { id: string; name: string; key: string }[]; matrix: { group: string; perms: { key: string; cells: boolean[] }[] }[] } | null;
+  onInvite: () => void;
+  onToggleStaff: (id: string, action: "activate" | "deactivate") => void;
+  onPerm: (roleId: string, permissionKey: string, enabled: boolean) => void;
+}) {
+  const cols = roles?.roles.map((r) => r.name) || ROLE_COLS;
   return (
     <div style={{ animation: "fadeIn .3s" }}>
       <div style={{ ...card, overflow: "hidden", marginBottom: 16 }}>
-        <div style={{ padding: "14px 16px", borderBottom: "1px solid var(--border)", fontWeight: 600, fontSize: 13.5 }}>Staff members</div>
+        <div style={{ padding: "14px 16px", borderBottom: "1px solid var(--border)", display: "flex", alignItems: "center" }}><span style={{ fontWeight: 600, fontSize: 13.5 }}>Staff members</span><button onClick={onInvite} style={{ marginLeft: "auto", fontSize: 11.5, color: "var(--primary)", border: "none", background: "none", cursor: "pointer", fontFamily: "inherit", fontWeight: 600 }}>+ Invite</button></div>
         {boot.staff.map((s) => (
           <div key={s.id} style={{ display: "flex", alignItems: "center", gap: 12, padding: "11px 16px", borderBottom: "1px solid var(--border)" }}>
             <span style={{ width: 32, height: 32, borderRadius: "50%", display: "grid", placeItems: "center", color: "#fff", fontSize: 11, fontWeight: 600, background: s.color }}>{initials(s.name)}</span>
             <div style={{ flex: 1 }}><div style={{ fontSize: 12.5, fontWeight: 600 }}>{s.name}</div><div style={{ fontSize: 11, color: "var(--fg-3)" }}>{s.email}</div></div>
             <span style={{ fontSize: 11, fontWeight: 600, padding: "3px 10px", borderRadius: 20, background: "var(--surface-3)", color: "var(--fg-2)" }}>{s.role}</span>
             <span style={{ fontSize: 11, color: "var(--fg-3)", width: 80, textAlign: "right", fontFamily: MONO }}>{s.leads} leads</span>
-            <span style={{ display: "inline-flex", alignItems: "center", gap: 5, fontSize: 11, color: s.status === "active" ? "var(--st-converted)" : "var(--fg-3)" }}><span style={{ width: 7, height: 7, borderRadius: "50%", background: s.status === "active" ? "var(--st-converted)" : "var(--fg-3)" }} />{s.status === "active" ? "Active" : "Inactive"}</span>
+            <span style={{ display: "inline-flex", alignItems: "center", gap: 5, fontSize: 11, color: s.status === "active" ? "var(--st-converted)" : "var(--fg-3)" }}><span style={{ width: 7, height: 7, borderRadius: "50%", background: s.status === "active" ? "var(--st-converted)" : "var(--fg-3)" }} />{s.status === "active" ? "Active" : s.status}</span>
+            {s.roleKey !== "owner" && <button onClick={() => onToggleStaff(s.id, s.status === "active" ? "deactivate" : "activate")} style={{ ...chipBtn, fontSize: 11 }}>{s.status === "active" ? "Deactivate" : "Activate"}</button>}
           </div>
         ))}
       </div>
@@ -1035,15 +1297,25 @@ function RolesView({ boot }: { boot: Bootstrap; roles: { roles: string[]; matrix
         <div style={{ padding: "14px 16px", borderBottom: "1px solid var(--border)", fontWeight: 600, fontSize: 13.5 }}>Permission matrix</div>
         <div className="cd-scroll" style={{ overflowX: "auto" }}>
           <table style={{ width: "100%", borderCollapse: "collapse", minWidth: 640 }}>
-            <thead><tr style={{ background: "var(--surface-2)" }}><th style={{ textAlign: "left", padding: "10px 16px", fontSize: 10.5, textTransform: "uppercase", color: "var(--fg-3)" }}>Permission</th>{ROLE_COLS.map((r) => <th key={r} style={{ padding: "10px 12px", fontSize: 10.5, textTransform: "uppercase", color: "var(--fg-3)", textAlign: "center" }}>{r}</th>)}</tr></thead>
+            <thead><tr style={{ background: "var(--surface-2)" }}><th style={{ textAlign: "left", padding: "10px 16px", fontSize: 10.5, textTransform: "uppercase", color: "var(--fg-3)" }}>Permission</th>{cols.map((r) => <th key={r} style={{ padding: "10px 12px", fontSize: 10.5, textTransform: "uppercase", color: "var(--fg-3)", textAlign: "center" }}>{r}</th>)}</tr></thead>
             <tbody>
-              {PERM_MATRIX.map((g) => (
+              {(roles?.matrix || []).map((g) => (
                 <Fragment key={g.group}>
-                  <tr style={{ background: "var(--surface-2)" }}><td colSpan={6} style={{ padding: "7px 16px", fontSize: 10.5, fontWeight: 700, letterSpacing: ".05em", textTransform: "uppercase", color: "var(--fg-2)" }}>{g.group}</td></tr>
+                  <tr style={{ background: "var(--surface-2)" }}><td colSpan={(roles?.roles.length || 4) + 1} style={{ padding: "7px 16px", fontSize: 10.5, fontWeight: 700, letterSpacing: ".05em", textTransform: "uppercase", color: "var(--fg-2)" }}>{g.group}</td></tr>
                   {g.perms.map((p) => (
                     <tr key={p.key} style={{ borderTop: "1px solid var(--border)" }}>
                       <td style={{ padding: "8px 16px", fontFamily: MONO, fontSize: 11.5, color: "var(--fg-2)" }}>{p.key}</td>
-                      {p.cells.map((c, i) => <td key={i} style={{ textAlign: "center", padding: 8 }}><i className={c ? "ph-bold ph-check" : "ph ph-minus"} style={{ color: c ? "var(--st-converted)" : "var(--fg-3)", fontSize: 15 }} /></td>)}
+                      {p.cells.map((c, i) => {
+                        const role = roles?.roles[i];
+                        const locked = role?.key === "owner";
+                        return (
+                          <td key={i} style={{ textAlign: "center", padding: 8 }}>
+                            <button disabled={locked} onClick={() => role && onPerm(role.id, p.key, !c)} style={{ border: "none", background: "none", cursor: locked ? "default" : "pointer" }}>
+                              <i className={c ? "ph-bold ph-check" : "ph ph-minus"} style={{ color: c ? "var(--st-converted)" : "var(--fg-3)", fontSize: 15 }} />
+                            </button>
+                          </td>
+                        );
+                      })}
                     </tr>
                   ))}
                 </Fragment>

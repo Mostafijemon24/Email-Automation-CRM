@@ -6,10 +6,11 @@ import { bulkUpdate } from "@/lib/services/leads";
 
 const schema = z.object({
   ids: z.array(z.string()).min(1),
-  action: z.enum(["assign", "status", "close", "tag"]),
+  action: z.enum(["assign", "status", "close", "tag", "archive"]),
   assignedUserId: z.string().optional(),
   statusKey: z.string().optional(),
   reason: z.string().optional(),
+  tag: z.string().optional(),
 });
 
 export async function POST(req: NextRequest) {

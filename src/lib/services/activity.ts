@@ -61,16 +61,34 @@ export async function notify(opts: {
   type: string;
   title: string;
   body: string;
+  dedupeKey?: string | null;
   tx?: Prisma.TransactionClient;
 }) {
   const db = opts.tx || prisma;
-  return db.notification.create({
-    data: {
-      userId: opts.userId,
-      leadId: opts.leadId || null,
-      type: opts.type,
-      title: opts.title,
-      body: opts.body,
-    },
-  });
+  if (opts.dedupeKey) {
+    const existing = await db.notification.findUnique({
+      where: { userId_dedupeKey: { userId: opts.userId, dedupeKey: opts.dedupeKey } },
+    });
+    if (existing) return existing;
+  }
+  try {
+    return await db.notification.create({
+      data: {
+        userId: opts.userId,
+        leadId: opts.leadId || null,
+        type: opts.type,
+        title: opts.title,
+        body: opts.body,
+        dedupeKey: opts.dedupeKey || null,
+      },
+    });
+  } catch (e) {
+    const code = (e as { code?: string }).code;
+    if (code === "P2002" && opts.dedupeKey) {
+      return db.notification.findUnique({
+        where: { userId_dedupeKey: { userId: opts.userId, dedupeKey: opts.dedupeKey } },
+      });
+    }
+    throw e;
+  }
 }

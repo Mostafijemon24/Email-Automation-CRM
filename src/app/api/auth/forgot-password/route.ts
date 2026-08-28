@@ -5,17 +5,32 @@ import { prisma } from "@/lib/db";
 import { handleError, json, readJson } from "@/lib/http";
 import { rateLimit, clientIp } from "@/lib/rate-limit";
 import { errors } from "@/lib/errors";
+import { sendPasswordResetMail, smtpConfigured, mockMailEnabled } from "@/lib/mail";
+import { isProduction } from "@/lib/config";
+import { findUsersByEmail } from "@/lib/auth-lookup";
 
-const schema = z.object({ email: z.string().email() });
+const schema = z.object({
+  email: z.string().email(),
+  organization: z.string().optional(),
+});
 
 export async function POST(req: NextRequest) {
   try {
     if (!rateLimit(`forgot:${clientIp(req)}`, 5)) throw errors.rateLimited();
-    const { email } = schema.parse(await readJson(req));
-    const user = await prisma.user.findFirst({
-      where: { email: email.trim().toLowerCase(), status: "active" },
+    const { email, organization } = schema.parse(await readJson(req));
+    const matches = await findUsersByEmail(email, {
+      statuses: ["active", "invited"],
+      organizationHint: organization,
     });
-    // Always succeed to avoid account enumeration
+    if (matches.length > 1) {
+      throw errors.conflict("This email is used in more than one workspace. Enter your organization name.", {
+        reason: "multiple_organizations",
+      });
+    }
+    const user = matches[0];
+    if (isProduction() && !smtpConfigured()) {
+      throw errors.server("Email delivery is not configured");
+    }
     if (user) {
       const token = crypto.randomBytes(32).toString("hex");
       const tokenHash = crypto.createHash("sha256").update(token).digest("hex");
@@ -26,14 +41,21 @@ export async function POST(req: NextRequest) {
           expiresAt: new Date(Date.now() + 60 * 60 * 1000),
         },
       });
-      const url = `${process.env.APP_URL || "http://localhost:3000"}/reset-password?token=${token}`;
-      if (process.env.SMTP_HOST) {
-        console.info(`[email] password reset for ${user.email}: ${url}`);
-      } else {
-        console.info(`[dev] Password reset link for ${user.email}: ${url}`);
-      }
+      const mail = await sendPasswordResetMail(user.email, token);
+      if (isProduction() && !mail.sent) throw errors.server("Could not send email");
+      return json({
+        ok: true,
+        mailSent: mail.sent,
+        message: mail.sent
+          ? "If that account exists, a reset link was sent."
+          : "If that account exists, a reset link was prepared. SMTP is not configured.",
+      });
     }
-    return json({ ok: true, message: "If that account exists, a reset link was sent." });
+    return json({
+      ok: true,
+      mailSent: smtpConfigured() || mockMailEnabled(),
+      message: "If that account exists, a reset link was sent.",
+    });
   } catch (e) {
     return handleError(e);
   }

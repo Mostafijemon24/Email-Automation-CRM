@@ -12,9 +12,15 @@ export async function GET(req: NextRequest) {
       status: sp.get("status") || undefined,
       staff: sp.get("staff") || undefined,
       category: sp.get("category") || undefined,
+      source: sp.get("source") || undefined,
+      priority: sp.get("priority") || undefined,
       flag: sp.get("flag") || undefined,
+      date: sp.get("date") || undefined,
+      cfId: sp.get("cfId") || undefined,
+      cfValue: sp.get("cfValue") || undefined,
       page: 1,
       pageSize: 5000,
+      cap: 5000,
     });
     const header = ["Lead ID", "Name", "Phone", "Email", "Category", "Source", "Status", "Assigned", "Created"];
     const lines = [header.join(",")];

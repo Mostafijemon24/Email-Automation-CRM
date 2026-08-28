@@ -15,12 +15,14 @@ model Organization {
   currency              String   @default("USD")
   maxFollowUps          Int      @default(5) @map("max_follow_ups")
   followUpClosePolicy   String   @default("confirm") @map("follow_up_close_policy")
+  leadSeq               Int      @default(2400) @map("lead_seq")
   createdAt             DateTime @default(now()) @map("created_at")
   updatedAt             DateTime @updatedAt @map("updated_at")
 
   users             User[]
   roles             Role[]
   websites          Website[]
+  staffInvites      StaffInvite[]
   leadCategories    LeadCategory[]
   leadSources       LeadSource[]
   leadStatuses      LeadStatus[]
@@ -66,6 +68,8 @@ model User {
   notifications          Notification[]
   defaultForCategories   LeadCategory[]     @relation("CategoryDefaultStaff")
   passwordResets         PasswordResetToken[]
+  savedFilters           SavedFilter[]
+  staffInvitesSent       StaffInvite[]      @relation("StaffInviteActor")
 
   @@unique([organizationId, email])
   @@index([organizationId, status])
@@ -489,6 +493,7 @@ model CustomFieldValue {
   customField CustomField @relation(fields: [customFieldId], references: [id], onDelete: Cascade)
 
   @@unique([leadId, customFieldId])
+  @@index([customFieldId, value])
   @@map("custom_field_values")
 }
 
@@ -499,12 +504,14 @@ model Notification {
   type      String
   title     String
   body      String
+  dedupeKey String?   @map("dedupe_key")
   readAt    DateTime? @map("read_at")
   createdAt DateTime  @default(now()) @map("created_at")
 
   user User  @relation(fields: [userId], references: [id], onDelete: Cascade)
   lead Lead? @relation(fields: [leadId], references: [id], onDelete: SetNull)
 
+  @@unique([userId, dedupeKey])
   @@index([userId, createdAt])
   @@map("notifications")
 }
@@ -537,17 +544,41 @@ model IdempotencyKey {
 }
 
 model SavedFilter {
-  id             String @id @default(cuid())
-  organizationId String @map("organization_id")
+  id             String   @id @default(cuid())
+  organizationId String   @map("organization_id")
+  userId         String?  @map("user_id")
   name           String
-  flag           String
+  flag           String   @default("")
+  query          String   @default("{}")
   createdAt      DateTime @default(now()) @map("created_at")
 
   organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  user         User?        @relation(fields: [userId], references: [id], onDelete: Cascade)
 
+  @@index([organizationId, userId])
   @@map("saved_filters")
 }
 
+model StaffInvite {
+  id             String    @id @default(cuid())
+  organizationId String    @map("organization_id")
+  email          String
+  roleId         String    @map("role_id")
+  invitedById    String    @map("invited_by")
+  tokenHash      String    @unique @map("token_hash")
+  expiresAt      DateTime  @map("expires_at")
+  acceptedAt     DateTime? @map("accepted_at")
+  createdAt      DateTime  @default(now()) @map("created_at")
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  invitedBy    User         @relation("StaffInviteActor", fields: [invitedById], references: [id], onDelete: Restrict)
+
+  @@index([organizationId, email])
+  @@map("staff_invites")
+}
+
+// Authoritative assignment engine is category.defaultAssigneeId when strategy is
+// category_default (see resolveDefaultAssignee). Other strategies are not implemented.
 model AssignmentRule {
   id             String @id @default(cuid())
   organizationId String @map("organization_id")

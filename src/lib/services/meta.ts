@@ -1,22 +1,28 @@
 import { prisma } from "../db";
 import type { SessionUser } from "../auth";
-import { requirePermission } from "../auth";
+import { hashPassword, requirePermission, can } from "../auth";
 import { errors } from "../errors";
-import { displayRole } from "../permissions";
+import { displayRole, PERMISSIONS, type PermissionKey } from "../permissions";
+import { isDemoMode, isProduction } from "../config";
+import { writeAudit } from "./activity";
+import { sendStaffInviteMail, smtpConfigured } from "../mail";
+import { ensurePermissions } from "../ensure-permissions";
+import crypto from "crypto";
 
 export async function bootstrap(user: SessionUser) {
-  const [categories, sources, statuses, staff, methods, results, closeReasons, websites, org] =
+  await ensurePermissions();
+  const [categories, sources, statuses, staff, methods, results, closeReasons, websites, org, customFields, savedFilters] =
     await Promise.all([
       prisma.leadCategory.findMany({
-        where: { organizationId: user.organizationId, archivedAt: null },
+        where: { organizationId: user.organizationId },
         orderBy: { sortOrder: "asc" },
       }),
       prisma.leadSource.findMany({
-        where: { organizationId: user.organizationId, archivedAt: null },
+        where: { organizationId: user.organizationId },
         orderBy: { name: "asc" },
       }),
       prisma.leadStatus.findMany({
-        where: { organizationId: user.organizationId, archivedAt: null },
+        where: { organizationId: user.organizationId },
         orderBy: { sortOrder: "asc" },
       }),
       prisma.user.findMany({
@@ -25,7 +31,7 @@ export async function bootstrap(user: SessionUser) {
         orderBy: { createdAt: "asc" },
       }),
       prisma.contactMethod.findMany({
-        where: { organizationId: user.organizationId, active: true },
+        where: { organizationId: user.organizationId },
         orderBy: { sortOrder: "asc" },
       }),
       prisma.followUpResult.findMany({
@@ -41,6 +47,17 @@ export async function bootstrap(user: SessionUser) {
         include: { forms: true },
       }),
       prisma.organization.findUniqueOrThrow({ where: { id: user.organizationId } }),
+      prisma.customField.findMany({
+        where: { organizationId: user.organizationId, active: true },
+        orderBy: { sortOrder: "asc" },
+      }),
+      prisma.savedFilter.findMany({
+        where: {
+          organizationId: user.organizationId,
+          OR: [{ userId: user.id }, { userId: null }],
+        },
+        orderBy: { createdAt: "asc" },
+      }),
     ]);
 
   const catCounts = await prisma.lead.groupBy({
@@ -62,6 +79,7 @@ export async function bootstrap(user: SessionUser) {
       orgName: user.orgName,
       timezone: user.timezone,
       currency: user.currency,
+      demoMode: isDemoMode(),
     },
     org: {
       id: org.id,
@@ -105,6 +123,21 @@ export async function bootstrap(user: SessionUser) {
     followUpResults: results,
     closeReasons,
     websites,
+    customFields: customFields.map((f) => ({
+      id: f.id,
+      name: f.name,
+      key: f.key,
+      fieldType: f.fieldType,
+      options: JSON.parse(f.options || "[]"),
+      required: f.required,
+    })),
+    savedFilters: savedFilters.map((f) => ({
+      id: f.id,
+      name: f.name,
+      flag: f.flag,
+      query: JSON.parse(f.query || "{}"),
+    })),
+    demoMode: isDemoMode(),
   };
 }
 
@@ -125,7 +158,7 @@ export async function updateOrg(
   data: { name?: string; timezone?: string; maxFollowUps?: number; followUpClosePolicy?: string },
 ) {
   requirePermission(user, "settings.manage");
-  return prisma.organization.update({
+  const org = await prisma.organization.update({
     where: { id: user.organizationId },
     data: {
       name: data.name,
@@ -134,6 +167,18 @@ export async function updateOrg(
       followUpClosePolicy: data.followUpClosePolicy,
     },
   });
+  await writeAudit({
+    organizationId: user.organizationId,
+    actor: user,
+    action: "org.updated",
+    entityType: "organization",
+    entityId: org.id,
+    target: org.name,
+    changeSummary: [data.timezone, data.maxFollowUps && `maxFollowUps=${data.maxFollowUps}`, data.followUpClosePolicy]
+      .filter(Boolean)
+      .join(" · ") || null,
+  });
+  return org;
 }
 
 export async function deactivateStaff(
@@ -167,5 +212,400 @@ export async function deactivateStaff(
     }),
     prisma.user.update({ where: { id: staffId }, data: { status: "inactive" } }),
   ]);
+  await writeAudit({
+    organizationId: user.organizationId,
+    actor: user,
+    action: "staff.deactivated",
+    entityType: "user",
+    entityId: staffId,
+    target: staff.name,
+    changeSummary: `Reassigned open leads → ${targetId || "unassigned"}`,
+  });
   return { ok: true };
+}
+
+export async function activateStaff(user: SessionUser, staffId: string) {
+  requirePermission(user, "staff.manage");
+  const staff = await prisma.user.findFirst({
+    where: { id: staffId, organizationId: user.organizationId },
+  });
+  if (!staff) throw errors.notFound("Staff not found");
+  await prisma.user.update({ where: { id: staffId }, data: { status: "active" } });
+  await writeAudit({
+    organizationId: user.organizationId,
+    actor: user,
+    action: "staff.activated",
+    entityType: "user",
+    entityId: staffId,
+    target: staff.name,
+  });
+  return { ok: true };
+}
+
+const COLORS = ["#0d9488", "#d97706", "#db2777", "#6366f1", "#0284c7", "#7c3aed"];
+
+export async function inviteStaff(
+  user: SessionUser,
+  input: { name: string; email: string; roleId?: string; roleKey?: string },
+) {
+  requirePermission(user, "staff.manage");
+  if (isProduction() && !smtpConfigured()) {
+    throw errors.server("Email delivery is not configured");
+  }
+  const email = input.email.trim().toLowerCase();
+  if (!email.includes("@")) throw errors.validation("Valid email is required");
+  const name = input.name.trim();
+  if (!name) throw errors.validation("Name is required");
+  const existing = await prisma.user.findFirst({
+    where: { organizationId: user.organizationId, email },
+  });
+  if (existing) throw errors.conflict("A staff member with that email already exists");
+  const role = await prisma.role.findFirst({
+    where: {
+      organizationId: user.organizationId,
+      ...(input.roleId ? { id: input.roleId } : { key: input.roleKey || "staff" }),
+    },
+  });
+  if (!role) throw errors.validation("Invalid role");
+  if (role.key === "owner") throw errors.forbidden("Cannot invite another Owner");
+
+  const token = crypto.randomBytes(32).toString("hex");
+  const tokenHash = crypto.createHash("sha256").update(token).digest("hex");
+  const passwordHash = await hashPassword(crypto.randomBytes(24).toString("hex"));
+  const created = await prisma.user.create({
+    data: {
+      organizationId: user.organizationId,
+      name,
+      email,
+      passwordHash,
+      roleId: role.id,
+      status: "invited",
+      color: COLORS[Math.floor(Math.random() * COLORS.length)],
+    },
+  });
+  await prisma.staffInvite.create({
+    data: {
+      organizationId: user.organizationId,
+      email,
+      roleId: role.id,
+      invitedById: user.id,
+      tokenHash,
+      expiresAt: new Date(Date.now() + 72 * 3600 * 1000),
+    },
+  });
+  await prisma.passwordResetToken.create({
+    data: {
+      userId: created.id,
+      tokenHash,
+      expiresAt: new Date(Date.now() + 72 * 3600 * 1000),
+    },
+  });
+  await writeAudit({
+    organizationId: user.organizationId,
+    actor: user,
+    action: "staff.invited",
+    entityType: "user",
+    entityId: created.id,
+    target: name,
+    changeSummary: email,
+  });
+  const mail = await sendStaffInviteMail(email, token, user.orgName);
+  if (isProduction() && !mail.sent) throw errors.server("Could not send invitation email");
+  return {
+    id: created.id,
+    email,
+    name,
+    status: created.status,
+    mailSent: mail.sent,
+    previewUrl: mail.previewUrl,
+    reason: mail.reason,
+  };
+}
+
+export async function upsertConfigItem(
+  user: SessionUser,
+  input: {
+    kind: "category" | "source" | "status" | "method" | "custom_field";
+    id?: string;
+    name: string;
+    color?: string;
+    icon?: string;
+    websiteName?: string;
+    key?: string;
+    active?: boolean;
+    isTerminal?: boolean;
+    fieldType?: string;
+    options?: string[];
+    required?: boolean;
+  },
+) {
+  requirePermission(user, "settings.manage");
+  const orgId = user.organizationId;
+  const name = input.name.trim();
+  if (!name) throw errors.validation("Name is required");
+
+  if (input.kind === "category") {
+    if (input.id) {
+      const row = await prisma.leadCategory.update({
+        where: { id: input.id },
+        data: {
+          name,
+          color: input.color,
+          icon: input.icon,
+          websiteName: input.websiteName,
+          active: input.active,
+          archivedAt: input.active === false ? new Date() : input.active === true ? null : undefined,
+        },
+      });
+      await writeAudit({ organizationId: orgId, actor: user, action: "category.updated", entityType: "category", entityId: row.id, target: row.name });
+      return row;
+    }
+    const max = await prisma.leadCategory.aggregate({ where: { organizationId: orgId }, _max: { sortOrder: true } });
+    const row = await prisma.leadCategory.create({
+      data: {
+        organizationId: orgId,
+        name,
+        color: input.color || "#6366f1",
+        icon: input.icon || "ph-tag",
+        websiteName: input.websiteName,
+        sortOrder: (max._max.sortOrder || 0) + 1,
+      },
+    });
+    await writeAudit({ organizationId: orgId, actor: user, action: "category.created", entityType: "category", entityId: row.id, target: row.name });
+    return row;
+  }
+
+  if (input.kind === "source") {
+    if (input.id) {
+      const row = await prisma.leadSource.update({
+        where: { id: input.id },
+        data: { name, active: input.active, archivedAt: input.active === false ? new Date() : input.active === true ? null : undefined },
+      });
+      await writeAudit({ organizationId: orgId, actor: user, action: "source.updated", entityType: "source", entityId: row.id, target: row.name });
+      return row;
+    }
+    const row = await prisma.leadSource.create({ data: { organizationId: orgId, name } });
+    await writeAudit({ organizationId: orgId, actor: user, action: "source.created", entityType: "source", entityId: row.id, target: row.name });
+    return row;
+  }
+
+  if (input.kind === "status") {
+    const key = (input.key || name.toLowerCase().replace(/[^a-z0-9]+/g, "").slice(0, 24)) || "status";
+    if (input.id) {
+      const row = await prisma.leadStatus.update({
+        where: { id: input.id },
+        data: {
+          name,
+          color: input.color,
+          icon: input.icon,
+          active: input.active,
+          isTerminal: input.isTerminal,
+          archivedAt: input.active === false ? new Date() : input.active === true ? null : undefined,
+        },
+      });
+      await writeAudit({ organizationId: orgId, actor: user, action: "status.updated", entityType: "status", entityId: row.id, target: row.name });
+      return row;
+    }
+    const max = await prisma.leadStatus.aggregate({ where: { organizationId: orgId }, _max: { sortOrder: true } });
+    const row = await prisma.leadStatus.create({
+      data: {
+        organizationId: orgId,
+        key,
+        name,
+        color: input.color || "#64748b",
+        icon: input.icon || "ph-circle",
+        isTerminal: Boolean(input.isTerminal),
+        sortOrder: (max._max.sortOrder || 0) + 1,
+      },
+    });
+    await writeAudit({ organizationId: orgId, actor: user, action: "status.created", entityType: "status", entityId: row.id, target: row.name });
+    return row;
+  }
+
+  if (input.kind === "method") {
+    if (input.id) {
+      const row = await prisma.contactMethod.update({
+        where: { id: input.id },
+        data: { name, icon: input.icon, active: input.active },
+      });
+      await writeAudit({ organizationId: orgId, actor: user, action: "method.updated", entityType: "method", entityId: row.id, target: row.name });
+      return row;
+    }
+    const max = await prisma.contactMethod.aggregate({ where: { organizationId: orgId }, _max: { sortOrder: true } });
+    const row = await prisma.contactMethod.create({
+      data: {
+        organizationId: orgId,
+        name,
+        icon: input.icon || "ph-phone",
+        sortOrder: (max._max.sortOrder || 0) + 1,
+      },
+    });
+    await writeAudit({ organizationId: orgId, actor: user, action: "method.created", entityType: "method", entityId: row.id, target: row.name });
+    return row;
+  }
+
+  const fieldKey = (input.key || name.toLowerCase().replace(/[^a-z0-9]+/g, "_")).slice(0, 40);
+  const fieldType = input.fieldType || "text";
+  if (input.id) {
+    const row = await prisma.customField.update({
+      where: { id: input.id },
+      data: {
+        name,
+        fieldType,
+        options: JSON.stringify(input.options || []),
+        required: input.required,
+        active: input.active,
+      },
+    });
+    await writeAudit({ organizationId: orgId, actor: user, action: "custom_field.updated", entityType: "custom_field", entityId: row.id, target: row.name });
+    return row;
+  }
+  const max = await prisma.customField.aggregate({ where: { organizationId: orgId }, _max: { sortOrder: true } });
+  try {
+    const row = await prisma.customField.create({
+      data: {
+        organizationId: orgId,
+        name,
+        key: fieldKey,
+        fieldType,
+        options: JSON.stringify(input.options || []),
+        required: Boolean(input.required),
+        sortOrder: (max._max.sortOrder || 0) + 1,
+      },
+    });
+    await writeAudit({ organizationId: orgId, actor: user, action: "custom_field.created", entityType: "custom_field", entityId: row.id, target: row.name });
+    return row;
+  } catch (e) {
+    const code = (e as { code?: string }).code;
+    if (code === "P2002") throw errors.conflict("A custom field with that name already exists");
+    throw e;
+  }
+}
+
+export async function archiveConfigItem(
+  user: SessionUser,
+  kind: "category" | "source" | "status" | "method" | "custom_field",
+  id: string,
+) {
+  requirePermission(user, "settings.manage");
+  if (kind === "category") return toggleCategory(user, id, false);
+  if (kind === "source") {
+    const row = await prisma.leadSource.findFirst({ where: { id, organizationId: user.organizationId } });
+    if (!row) throw errors.notFound("Source not found");
+    return prisma.leadSource.update({
+      where: { id },
+      data: { active: false, archivedAt: new Date() },
+    });
+  }
+  if (kind === "status") {
+    const row = await prisma.leadStatus.findFirst({ where: { id, organizationId: user.organizationId } });
+    if (!row) throw errors.notFound("Status not found");
+    return prisma.leadStatus.update({ where: { id }, data: { active: false, archivedAt: new Date() } });
+  }
+  if (kind === "method") {
+    const row = await prisma.contactMethod.findFirst({ where: { id, organizationId: user.organizationId } });
+    if (!row) throw errors.notFound("Method not found");
+    return prisma.contactMethod.update({ where: { id }, data: { active: false } });
+  }
+  const row = await prisma.customField.findFirst({ where: { id, organizationId: user.organizationId } });
+  if (!row) throw errors.notFound("Field not found");
+  return prisma.customField.update({ where: { id }, data: { active: false } });
+}
+
+export async function saveFilter(
+  user: SessionUser,
+  input: { name: string; flag?: string; query: Record<string, string> },
+) {
+  const name = input.name.trim();
+  if (!name) throw errors.validation("Filter name is required");
+  const existing = await prisma.savedFilter.findFirst({
+    where: { organizationId: user.organizationId, userId: user.id, name },
+  });
+  const payload = {
+    flag: input.flag || input.query.flag || "",
+    query: JSON.stringify(input.query),
+  };
+  const row = existing
+    ? await prisma.savedFilter.update({ where: { id: existing.id }, data: payload })
+    : await prisma.savedFilter.create({
+        data: {
+          organizationId: user.organizationId,
+          userId: user.id,
+          name,
+          ...payload,
+        },
+      });
+  return { id: row.id, name: row.name, flag: row.flag, query: input.query, updated: Boolean(existing) };
+}
+
+export async function deleteFilter(user: SessionUser, id: string) {
+  const row = await prisma.savedFilter.findFirst({
+    where: { id, organizationId: user.organizationId, userId: user.id },
+  });
+  if (!row) throw errors.notFound("Filter not found");
+  await prisma.savedFilter.delete({ where: { id } });
+  return { ok: true };
+}
+
+export async function rolesMatrix(user: SessionUser) {
+  if (!can(user, "settings.roles") && !can(user, "staff.manage")) {
+    requirePermission(user, "settings.roles");
+  }
+  const roles = await prisma.role.findMany({
+    where: { organizationId: user.organizationId },
+    include: { permissions: { include: { permission: true } } },
+  });
+  const keys = ["owner", "admin", "staff", "viewer"];
+  const ordered = keys.map((k) => roles.find((r) => r.key === k)).filter(Boolean) as typeof roles;
+  const groups = [...new Set(PERMISSIONS.map((p) => p.groupName))];
+  const matrix = groups.map((group) => ({
+    group,
+    perms: PERMISSIONS.filter((p) => p.groupName === group).map((p) => ({
+      key: p.key,
+      cells: ordered.map((r) => r.permissions.some((rp) => rp.permission.key === p.key)),
+    })),
+  }));
+  return {
+    roles: ordered.map((r) => ({ id: r.id, name: r.name, key: r.key })),
+    matrix,
+  };
+}
+
+export async function setRolePermission(
+  user: SessionUser,
+  roleId: string,
+  permissionKey: PermissionKey,
+  enabled: boolean,
+) {
+  requirePermission(user, "settings.roles");
+  const role = await prisma.role.findFirst({
+    where: { id: roleId, organizationId: user.organizationId },
+  });
+  if (!role) throw errors.notFound("Role not found");
+  if (role.key === "owner" && !enabled) {
+    throw errors.forbidden("Owner permissions cannot be removed");
+  }
+  const perm = await prisma.permission.findUnique({ where: { key: permissionKey } });
+  if (!perm) throw errors.validation("Unknown permission");
+  if (enabled) {
+    await prisma.rolePermission.upsert({
+      where: { roleId_permissionId: { roleId: role.id, permissionId: perm.id } },
+      update: {},
+      create: { roleId: role.id, permissionId: perm.id },
+    });
+  } else {
+    await prisma.rolePermission.deleteMany({
+      where: { roleId: role.id, permissionId: perm.id },
+    });
+  }
+  await writeAudit({
+    organizationId: user.organizationId,
+    actor: user,
+    action: "role.permission_updated",
+    entityType: "role",
+    entityId: role.id,
+    target: role.name,
+    changeSummary: `${permissionKey} → ${enabled ? "granted" : "revoked"}`,
+  });
+  return rolesMatrix(user);
 }

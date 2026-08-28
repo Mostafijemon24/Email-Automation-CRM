@@ -3,6 +3,7 @@ export const PERMISSIONS = [
   { key: "leads.view_assigned", groupName: "Leads", description: "View assigned leads only" },
   { key: "leads.create", groupName: "Leads", description: "Create leads" },
   { key: "leads.edit", groupName: "Leads", description: "Edit leads" },
+  { key: "leads.convert", groupName: "Leads", description: "Convert leads" },
   { key: "leads.assign", groupName: "Leads", description: "Assign leads" },
   { key: "leads.reassign", groupName: "Leads", description: "Reassign leads" },
   { key: "leads.delete", groupName: "Leads", description: "Archive leads" },
@@ -39,8 +40,7 @@ const ROLE_LABEL: Record<string, string> = {
   viewer: "Viewer",
 };
 
-export function displayRole(email: string, roleKey: string, roleName?: string) {
-  if (email === "daniel@northwind.co") return "Receptionist";
+export function displayRole(_email: string, roleKey: string, roleName?: string) {
   return ROLE_LABEL[roleKey] || roleName || roleKey;
 }
 
@@ -51,8 +51,10 @@ export const ROLE_PERMISSION_MAP: Record<string, PermissionKey[]> = {
     "leads.view_assigned",
     "leads.create",
     "leads.edit",
+    "leads.convert",
     "followups.view_assigned",
     "followups.create",
+    "followups.edit",
     "appointments.view",
     "appointments.create",
     "appointments.edit",

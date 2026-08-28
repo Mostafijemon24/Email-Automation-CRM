@@ -1,0 +1,595 @@
+// PostgreSQL companion schema. Source of truth for production DDL only.
+// Local development continues to use prisma/schema.prisma (sqlite).
+// Do not point migrate deploy at this file until DATABASE_URL is an EMPTY staging Postgres.
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model Organization {
+  id                    String   @id @default(cuid())
+  name                  String
+  businessType          String   @default("multi") @map("business_type")
+  timezone              String   @default("America/New_York")
+  currency              String   @default("USD")
+  maxFollowUps          Int      @default(5) @map("max_follow_ups")
+  followUpClosePolicy   String   @default("confirm") @map("follow_up_close_policy")
+  leadSeq               Int      @default(2400) @map("lead_seq")
+  createdAt             DateTime @default(now()) @map("created_at")
+  updatedAt             DateTime @updatedAt @map("updated_at")
+
+  users             User[]
+  roles             Role[]
+  websites          Website[]
+  staffInvites      StaffInvite[]
+  leadCategories    LeadCategory[]
+  leadSources       LeadSource[]
+  leadStatuses      LeadStatus[]
+  leads             Lead[]
+  contactMethods    ContactMethod[]
+  tags              Tag[]
+  customFields      CustomField[]
+  auditLogs         AuditLog[]
+  followUpResults   FollowUpResult[]
+  closeReasons      CloseReason[]
+  savedFilters      SavedFilter[]
+  assignmentRules   AssignmentRule[]
+
+  @@map("organizations")
+}
+
+model User {
+  id             String    @id @default(cuid())
+  organizationId String    @map("organization_id")
+  name           String
+  email          String
+  phone          String?
+  passwordHash   String    @map("password_hash")
+  roleId         String    @map("role_id")
+  status         String    @default("active")
+  color          String    @default("#6366f1")
+  lastLoginAt    DateTime? @map("last_login_at")
+  createdAt      DateTime  @default(now()) @map("created_at")
+  updatedAt      DateTime  @updatedAt @map("updated_at")
+
+  organization           Organization       @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  role                   Role               @relation(fields: [roleId], references: [id], onDelete: Restrict)
+  assignedLeads          Lead[]             @relation("LeadAssignee")
+  createdLeads           Lead[]             @relation("LeadCreator")
+  assignmentsMade        LeadAssignment[]   @relation("AssignmentActor")
+  assignmentsReceived    LeadAssignment[]   @relation("AssignmentTarget")
+  previousAssignments    LeadAssignment[]   @relation("AssignmentPrevious")
+  followUps              FollowUp[]
+  appointments           Appointment[]      @relation("AppointmentCreator")
+  conversions            Conversion[]
+  activities             Activity[]
+  auditLogs              AuditLog[]
+  notifications          Notification[]
+  defaultForCategories   LeadCategory[]     @relation("CategoryDefaultStaff")
+  passwordResets         PasswordResetToken[]
+  savedFilters           SavedFilter[]
+  staffInvitesSent       StaffInvite[]      @relation("StaffInviteActor")
+
+  @@unique([organizationId, email])
+  @@index([organizationId, status])
+  @@map("users")
+}
+
+model Role {
+  id             String   @id @default(cuid())
+  organizationId String   @map("organization_id")
+  name           String
+  key            String
+  createdAt      DateTime @default(now()) @map("created_at")
+
+  organization Organization     @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  users        User[]
+  permissions  RolePermission[]
+
+  @@unique([organizationId, key])
+  @@map("roles")
+}
+
+model Permission {
+  id          String @id @default(cuid())
+  key         String @unique
+  description String
+  groupName   String @map("group_name")
+
+  roles RolePermission[]
+
+  @@map("permissions")
+}
+
+model RolePermission {
+  roleId       String @map("role_id")
+  permissionId String @map("permission_id")
+
+  role       Role       @relation(fields: [roleId], references: [id], onDelete: Cascade)
+  permission Permission @relation(fields: [permissionId], references: [id], onDelete: Cascade)
+
+  @@id([roleId, permissionId])
+  @@map("role_permissions")
+}
+
+model Website {
+  id             String   @id @default(cuid())
+  organizationId String   @map("organization_id")
+  name           String
+  domain         String
+  vertical       String   @default("general")
+  status         String   @default("active")
+  apiKeyHash     String   @map("api_key_hash")
+  apiKeyPrefix   String   @map("api_key_prefix")
+  createdAt      DateTime @default(now()) @map("created_at")
+  updatedAt      DateTime @updatedAt @map("updated_at")
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  forms        Form[]
+  leads        Lead[]
+
+  @@index([organizationId, status])
+  @@index([apiKeyPrefix])
+  @@map("websites")
+}
+
+model Form {
+  id            String   @id @default(cuid())
+  websiteId     String   @map("website_id")
+  name          String
+  configuration String   @default("{}")
+  status        String   @default("active")
+  createdAt     DateTime @default(now()) @map("created_at")
+  updatedAt     DateTime @updatedAt @map("updated_at")
+
+  website Website @relation(fields: [websiteId], references: [id], onDelete: Restrict)
+  leads   Lead[]
+
+  @@index([websiteId])
+  @@map("forms")
+}
+
+model LeadCategory {
+  id                String    @id @default(cuid())
+  organizationId    String    @map("organization_id")
+  name              String
+  description       String?
+  color             String    @default("#6366f1")
+  icon              String    @default("ph-tag")
+  active            Boolean   @default(true)
+  sortOrder         Int       @default(0) @map("sort_order")
+  websiteName       String?   @map("website_name")
+  defaultAssigneeId String?   @map("default_assignee_id")
+  archivedAt        DateTime? @map("archived_at")
+  createdAt         DateTime  @default(now()) @map("created_at")
+  updatedAt         DateTime  @updatedAt @map("updated_at")
+
+  organization    Organization @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  defaultAssignee User?        @relation("CategoryDefaultStaff", fields: [defaultAssigneeId], references: [id], onDelete: SetNull)
+  leads           Lead[]
+
+  @@index([organizationId, active, sortOrder])
+  @@map("lead_categories")
+}
+
+model LeadSource {
+  id             String    @id @default(cuid())
+  organizationId String    @map("organization_id")
+  name           String
+  active         Boolean   @default(true)
+  archivedAt     DateTime? @map("archived_at")
+  createdAt      DateTime  @default(now()) @map("created_at")
+  updatedAt      DateTime  @updatedAt @map("updated_at")
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  leads        Lead[]
+
+  @@unique([organizationId, name])
+  @@index([organizationId, active])
+  @@map("lead_sources")
+}
+
+model LeadStatus {
+  id             String    @id @default(cuid())
+  organizationId String    @map("organization_id")
+  key            String
+  name           String
+  color          String
+  icon           String
+  active         Boolean   @default(true)
+  sortOrder      Int       @default(0) @map("sort_order")
+  isTerminal     Boolean   @default(false) @map("is_terminal")
+  archivedAt     DateTime? @map("archived_at")
+  createdAt      DateTime  @default(now()) @map("created_at")
+  updatedAt      DateTime  @updatedAt @map("updated_at")
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  leads        Lead[]
+
+  @@unique([organizationId, key])
+  @@index([organizationId, sortOrder])
+  @@map("lead_statuses")
+}
+
+model Lead {
+  id              String    @id @default(cuid())
+  organizationId  String    @map("organization_id")
+  publicId        String    @map("public_id")
+  websiteId       String?   @map("website_id")
+  formId          String?   @map("form_id")
+  categoryId      String?   @map("category_id")
+  sourceId        String?   @map("source_id")
+  statusId        String    @map("status_id")
+  assignedUserId  String?   @map("assigned_user_id")
+  createdById     String?   @map("created_by_id")
+  name            String
+  email           String?
+  emailNormalized String?   @map("email_normalized")
+  phone           String?
+  phoneNormalized String?   @map("phone_normalized")
+  message         String?
+  priority        String    @default("Normal")
+  utmSource       String?   @map("utm_source")
+  utmMedium       String?   @map("utm_medium")
+  utmCampaign     String?   @map("utm_campaign")
+  lastContactAt   DateTime? @map("last_contact_at")
+  nextFollowUpAt  DateTime? @map("next_follow_up_at")
+  convertedAt     DateTime? @map("converted_at")
+  closedAt        DateTime? @map("closed_at")
+  closeReason     String?   @map("close_reason")
+  archivedAt      DateTime? @map("archived_at")
+  version         Int       @default(0)
+  createdAt       DateTime  @default(now()) @map("created_at")
+  updatedAt       DateTime  @updatedAt @map("updated_at")
+
+  organization Organization     @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  website      Website?         @relation(fields: [websiteId], references: [id], onDelete: SetNull)
+  form         Form?            @relation(fields: [formId], references: [id], onDelete: SetNull)
+  category     LeadCategory?    @relation(fields: [categoryId], references: [id], onDelete: Restrict)
+  source       LeadSource?      @relation(fields: [sourceId], references: [id], onDelete: Restrict)
+  status       LeadStatus       @relation(fields: [statusId], references: [id], onDelete: Restrict)
+  assignedUser User?            @relation("LeadAssignee", fields: [assignedUserId], references: [id], onDelete: SetNull)
+  createdBy    User?            @relation("LeadCreator", fields: [createdById], references: [id], onDelete: SetNull)
+  assignments  LeadAssignment[]
+  followUps    FollowUp[]
+  appointments Appointment[]
+  conversion   Conversion?
+  activities   Activity[]
+  tags         LeadTag[]
+  customValues CustomFieldValue[]
+  inquiries    LeadInquiry[]
+  notifications Notification[]
+
+  @@unique([organizationId, publicId])
+  @@index([organizationId, createdAt])
+  @@index([organizationId, assignedUserId])
+  @@index([organizationId, statusId])
+  @@index([organizationId, categoryId])
+  @@index([organizationId, sourceId])
+  @@index([organizationId, nextFollowUpAt])
+  @@index([organizationId, emailNormalized])
+  @@index([organizationId, phoneNormalized])
+  @@index([organizationId, name])
+  @@map("leads")
+}
+
+model LeadInquiry {
+  id        String   @id @default(cuid())
+  leadId    String   @map("lead_id")
+  websiteId String?  @map("website_id")
+  formId    String?  @map("form_id")
+  message   String?
+  sourceId  String?  @map("source_id")
+  createdAt DateTime @default(now()) @map("created_at")
+
+  lead Lead @relation(fields: [leadId], references: [id], onDelete: Cascade)
+
+  @@index([leadId])
+  @@map("lead_inquiries")
+}
+
+model LeadAssignment {
+  id                String   @id @default(cuid())
+  leadId            String   @map("lead_id")
+  assignedToId      String?  @map("assigned_to")
+  assignedById      String?  @map("assigned_by")
+  previousAssigneeId String? @map("previous_assignee")
+  assignedAt        DateTime @default(now()) @map("assigned_at")
+
+  lead             Lead  @relation(fields: [leadId], references: [id], onDelete: Cascade)
+  assignedTo       User? @relation("AssignmentTarget", fields: [assignedToId], references: [id], onDelete: SetNull)
+  assignedBy       User? @relation("AssignmentActor", fields: [assignedById], references: [id], onDelete: SetNull)
+  previousAssignee User? @relation("AssignmentPrevious", fields: [previousAssigneeId], references: [id], onDelete: SetNull)
+
+  @@index([leadId, assignedAt])
+  @@map("lead_assignments")
+}
+
+model ContactMethod {
+  id             String  @id @default(cuid())
+  organizationId String  @map("organization_id")
+  name           String
+  icon           String  @default("ph-phone")
+  active         Boolean @default(true)
+  sortOrder      Int     @default(0) @map("sort_order")
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  followUps    FollowUp[]
+
+  @@unique([organizationId, name])
+  @@map("contact_methods")
+}
+
+model FollowUpResult {
+  id             String @id @default(cuid())
+  organizationId String @map("organization_id")
+  name           String
+  sortOrder      Int    @default(0) @map("sort_order")
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@unique([organizationId, name])
+  @@map("follow_up_results")
+}
+
+model CloseReason {
+  id             String @id @default(cuid())
+  organizationId String @map("organization_id")
+  name           String
+  sortOrder      Int    @default(0) @map("sort_order")
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@unique([organizationId, name])
+  @@map("close_reasons")
+}
+
+model FollowUp {
+  id                String    @id @default(cuid())
+  leadId            String    @map("lead_id")
+  sequence          Int
+  staffId           String?   @map("staff_id")
+  contactMethodId   String?   @map("contact_method_id")
+  followUpAt        DateTime  @map("follow_up_at")
+  feedback          String?
+  notes             String?
+  result            String?
+  nextFollowUpAt    DateTime? @map("next_follow_up_at")
+  completedAt       DateTime? @map("completed_at")
+  createdAt         DateTime  @default(now()) @map("created_at")
+  updatedAt         DateTime  @updatedAt @map("updated_at")
+
+  lead          Lead           @relation(fields: [leadId], references: [id], onDelete: Cascade)
+  staff         User?          @relation(fields: [staffId], references: [id], onDelete: SetNull)
+  contactMethod ContactMethod? @relation(fields: [contactMethodId], references: [id], onDelete: SetNull)
+
+  @@index([leadId, sequence])
+  @@index([staffId, followUpAt])
+  @@map("follow_ups")
+}
+
+model Appointment {
+  id          String    @id @default(cuid())
+  leadId      String    @map("lead_id")
+  scheduledAt DateTime  @map("scheduled_at")
+  status      String    @default("Scheduled")
+  notes       String?
+  createdById String?   @map("created_by")
+  createdAt   DateTime  @default(now()) @map("created_at")
+  updatedAt   DateTime  @updatedAt @map("updated_at")
+
+  lead      Lead  @relation(fields: [leadId], references: [id], onDelete: Cascade)
+  createdBy User? @relation("AppointmentCreator", fields: [createdById], references: [id], onDelete: SetNull)
+
+  @@index([leadId, scheduledAt])
+  @@map("appointments")
+}
+
+model Conversion {
+  id             String   @id @default(cuid())
+  leadId         String   @unique @map("lead_id")
+  convertedById  String?  @map("converted_by")
+  convertedAt    DateTime @map("converted_at")
+  conversionType String?  @map("conversion_type")
+  value          Float    @default(0)
+  notes          String?
+
+  lead        Lead  @relation(fields: [leadId], references: [id], onDelete: Cascade)
+  convertedBy User? @relation(fields: [convertedById], references: [id], onDelete: SetNull)
+
+  @@map("conversions")
+}
+
+model Activity {
+  id             String   @id @default(cuid())
+  organizationId String   @map("organization_id")
+  leadId         String?  @map("lead_id")
+  actorId        String?  @map("actor_id")
+  actorName      String   @map("actor_name")
+  type           String
+  title          String
+  description    String?
+  metadata       String   @default("{}")
+  createdAt      DateTime @default(now()) @map("created_at")
+
+  lead  Lead? @relation(fields: [leadId], references: [id], onDelete: Cascade)
+  actor User? @relation(fields: [actorId], references: [id], onDelete: SetNull)
+
+  @@index([leadId, createdAt])
+  @@index([organizationId, createdAt])
+  @@map("activities")
+}
+
+model AuditLog {
+  id             String   @id @default(cuid())
+  organizationId String   @map("organization_id")
+  actorId        String?  @map("actor_id")
+  actorName      String   @map("actor_name")
+  action         String
+  entityType     String   @map("entity_type")
+  entityId       String?  @map("entity_id")
+  target         String?
+  changeSummary  String?  @map("change_summary")
+  metadata       String   @default("{}")
+  createdAt      DateTime @default(now()) @map("created_at")
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  actor        User?        @relation(fields: [actorId], references: [id], onDelete: SetNull)
+
+  @@index([organizationId, createdAt])
+  @@map("audit_logs")
+}
+
+model Tag {
+  id             String @id @default(cuid())
+  organizationId String @map("organization_id")
+  name           String
+  color          String @default("#64748b")
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  leads        LeadTag[]
+
+  @@unique([organizationId, name])
+  @@map("tags")
+}
+
+model LeadTag {
+  leadId String @map("lead_id")
+  tagId  String @map("tag_id")
+
+  lead Lead @relation(fields: [leadId], references: [id], onDelete: Cascade)
+  tag  Tag  @relation(fields: [tagId], references: [id], onDelete: Cascade)
+
+  @@id([leadId, tagId])
+  @@map("lead_tags")
+}
+
+model CustomField {
+  id             String  @id @default(cuid())
+  organizationId String  @map("organization_id")
+  name           String
+  key            String
+  fieldType      String  @map("field_type")
+  options        String  @default("[]")
+  required       Boolean @default(false)
+  active         Boolean @default(true)
+  sortOrder      Int     @default(0) @map("sort_order")
+
+  organization Organization      @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  values       CustomFieldValue[]
+
+  @@unique([organizationId, key])
+  @@map("custom_fields")
+}
+
+model CustomFieldValue {
+  id            String @id @default(cuid())
+  leadId        String @map("lead_id")
+  customFieldId String @map("custom_field_id")
+  value         String
+
+  lead        Lead        @relation(fields: [leadId], references: [id], onDelete: Cascade)
+  customField CustomField @relation(fields: [customFieldId], references: [id], onDelete: Cascade)
+
+  @@unique([leadId, customFieldId])
+  @@index([customFieldId, value])
+  @@map("custom_field_values")
+}
+
+model Notification {
+  id        String    @id @default(cuid())
+  userId    String    @map("user_id")
+  leadId    String?   @map("lead_id")
+  type      String
+  title     String
+  body      String
+  dedupeKey String?   @map("dedupe_key")
+  readAt    DateTime? @map("read_at")
+  createdAt DateTime  @default(now()) @map("created_at")
+
+  user User  @relation(fields: [userId], references: [id], onDelete: Cascade)
+  lead Lead? @relation(fields: [leadId], references: [id], onDelete: SetNull)
+
+  @@unique([userId, dedupeKey])
+  @@index([userId, createdAt])
+  @@map("notifications")
+}
+
+model PasswordResetToken {
+  id        String    @id @default(cuid())
+  userId    String    @map("user_id")
+  tokenHash String    @unique @map("token_hash")
+  expiresAt DateTime  @map("expires_at")
+  usedAt    DateTime? @map("used_at")
+  createdAt DateTime  @default(now()) @map("created_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@map("password_reset_tokens")
+}
+
+model IdempotencyKey {
+  id             String   @id @default(cuid())
+  organizationId String   @map("organization_id")
+  key            String
+  requestHash    String   @map("request_hash")
+  responseBody   String   @map("response_body")
+  statusCode     Int      @map("status_code")
+  createdAt      DateTime @default(now()) @map("created_at")
+
+  @@unique([organizationId, key])
+  @@map("idempotency_keys")
+}
+
+model SavedFilter {
+  id             String   @id @default(cuid())
+  organizationId String   @map("organization_id")
+  userId         String?  @map("user_id")
+  name           String
+  flag           String   @default("")
+  query          String   @default("{}")
+  createdAt      DateTime @default(now()) @map("created_at")
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  user         User?        @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([organizationId, userId])
+  @@map("saved_filters")
+}
+
+model StaffInvite {
+  id             String    @id @default(cuid())
+  organizationId String    @map("organization_id")
+  email          String
+  roleId         String    @map("role_id")
+  invitedById    String    @map("invited_by")
+  tokenHash      String    @unique @map("token_hash")
+  expiresAt      DateTime  @map("expires_at")
+  acceptedAt     DateTime? @map("accepted_at")
+  createdAt      DateTime  @default(now()) @map("created_at")
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  invitedBy    User         @relation("StaffInviteActor", fields: [invitedById], references: [id], onDelete: Restrict)
+
+  @@index([organizationId, email])
+  @@map("staff_invites")
+}
+
+// Authoritative assignment engine is category.defaultAssigneeId when strategy is
+// category_default (see resolveDefaultAssignee). Other strategies are not implemented.
+model AssignmentRule {
+  id             String @id @default(cuid())
+  organizationId String @map("organization_id")
+  name           String
+  strategy       String @default("category_default")
+  active         Boolean @default(true)
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@map("assignment_rules")
+}

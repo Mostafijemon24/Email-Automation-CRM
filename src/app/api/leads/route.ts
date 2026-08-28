@@ -15,6 +15,9 @@ export async function GET(req: NextRequest) {
       source: sp.get("source") || undefined,
       priority: sp.get("priority") || undefined,
       flag: sp.get("flag") || undefined,
+      date: sp.get("date") || undefined,
+      cfId: sp.get("cfId") || undefined,
+      cfValue: sp.get("cfValue") || undefined,
       page: Number(sp.get("page") || 1),
       pageSize: Number(sp.get("pageSize") || 9),
       sortCol: sp.get("sortCol") || "created",
@@ -37,6 +40,7 @@ const createSchema = z.object({
   forceCreate: z.boolean().optional(),
   addInquiryToId: z.string().optional(),
   mergeIntoId: z.string().optional(),
+  customValues: z.array(z.object({ customFieldId: z.string(), value: z.string() })).optional(),
 });
 
 export async function POST(req: NextRequest) {
