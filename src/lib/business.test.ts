@@ -4,6 +4,10 @@ import { isDueToday, isOverdue, normalizeEmail, normalizePhone } from "./normali
 import { ROLE_PERMISSION_MAP } from "./permissions";
 import { isPostgresUrl } from "./db-dialect";
 import { containsCi } from "./prisma-filters";
+import { normalizeWebsiteDomain } from "./website-domain";
+import { parseCsv, sanitizeCsvCell, suggestMapping } from "./csv";
+import { passwordIssues, passwordScore } from "./password-policy";
+import { generateOtpCode, hashOtp, otpMatches } from "./otp";
 
 describe("status machine", () => {
   it("allows New → Contacted → Interested → Appointment → Converted", () => {
@@ -85,5 +89,58 @@ describe("postgres dialect helpers", () => {
     process.env.DATABASE_URL = "postgresql://u:p@localhost:5432/cadence";
     expect(containsCi("Alex")).toEqual({ contains: "Alex", mode: "insensitive" });
     process.env.DATABASE_URL = prev;
+  });
+});
+
+describe("website domain", () => {
+  it("normalizes URLs to hostname", () => {
+    expect(normalizeWebsiteDomain("https://www.AvonixAI.com/contact")).toBe("avonixai.com");
+    expect(normalizeWebsiteDomain("avonixai.com")).toBe("avonixai.com");
+    expect(normalizeWebsiteDomain("*")).toBe("*");
+    expect(normalizeWebsiteDomain("")).toBe("*");
+  });
+});
+
+describe("csv", () => {
+  it("parses quoted commas", () => {
+    const { headers, rows } = parseCsv('Name,Email\n"Lee, Ann",lee@example.com\n');
+    expect(headers).toEqual(["Name", "Email"]);
+    expect(rows[0]).toEqual(["Lee, Ann", "lee@example.com"]);
+  });
+  it("neutralizes formula injection", () => {
+    expect(sanitizeCsvCell("=CMD()")).toBe("'=CMD()");
+    expect(sanitizeCsvCell("+1-202")).toBe("'+1-202");
+  });
+  it("suggests name/email columns", () => {
+    const m = suggestMapping(["Full Name", "E-mail", "Mobile"]);
+    expect(m["Full Name"]).toBe("name");
+    expect(m["E-mail"]).toBe("email");
+    expect(m["Mobile"]).toBe("phone");
+  });
+});
+
+describe("password policy", () => {
+  it("rejects short passwords", () => {
+    expect(passwordIssues("short").length).toBeGreaterThan(0);
+    expect(passwordIssues("LongEnough1").length).toBe(0);
+  });
+  it("scores strength", () => {
+    expect(passwordScore("")).toBe(0);
+    expect(passwordScore("abcdefghij")).toBeGreaterThan(0);
+  });
+});
+
+describe("otp hashing", () => {
+  it("never equals the raw code", () => {
+    const prev = process.env.AUTH_SECRET;
+    process.env.AUTH_SECRET = "test-secret-at-least-16";
+    const code = generateOtpCode();
+    expect(code).toMatch(/^\d{6}$/);
+    const h = hashOtp("owner@example.com", code);
+    expect(h).not.toBe(code);
+    expect(h.length).toBe(64);
+    expect(otpMatches("owner@example.com", code, h)).toBe(true);
+    expect(otpMatches("owner@example.com", "000000", h)).toBe(false);
+    process.env.AUTH_SECRET = prev;
   });
 });

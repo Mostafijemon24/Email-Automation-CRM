@@ -5,7 +5,7 @@ import { errors } from "../errors";
 import { displayRole, PERMISSIONS, type PermissionKey } from "../permissions";
 import { isDemoMode, isProduction } from "../config";
 import { writeAudit } from "./activity";
-import { sendStaffInviteMail, smtpConfigured } from "../mail";
+import { sendStaffInviteMail, mailConfigured } from "../mail";
 import { ensurePermissions } from "../ensure-permissions";
 import crypto from "crypto";
 
@@ -88,6 +88,7 @@ export async function bootstrap(user: SessionUser) {
       currency: org.currency,
       maxFollowUps: org.maxFollowUps,
       followUpClosePolicy: org.followUpClosePolicy,
+      setupCompletedAt: org.setupCompletedAt?.toISOString() || null,
     },
     categories: categories.map((c) => ({
       ...c,
@@ -122,7 +123,13 @@ export async function bootstrap(user: SessionUser) {
     contactMethods: methods,
     followUpResults: results,
     closeReasons,
-    websites,
+    websites: websites.map((w) => ({
+      id: w.id,
+      name: w.name,
+      domain: w.domain,
+      status: w.status,
+      forms: w.forms.map((f) => ({ id: f.id, name: f.name, status: f.status })),
+    })),
     customFields: customFields.map((f) => ({
       id: f.id,
       name: f.name,
@@ -242,6 +249,66 @@ export async function activateStaff(user: SessionUser, staffId: string) {
   return { ok: true };
 }
 
+export async function resendStaffInvite(user: SessionUser, staffId: string) {
+  requirePermission(user, "staff.manage");
+  if (isProduction() && !mailConfigured()) {
+    throw errors.server("Email delivery is not configured");
+  }
+  const staff = await prisma.user.findFirst({
+    where: { id: staffId, organizationId: user.organizationId },
+  });
+  if (!staff) throw errors.notFound("Staff not found");
+  if (staff.status === "active" && staff.emailVerifiedAt) {
+    throw errors.validation("This person already has an active account");
+  }
+  const token = crypto.randomBytes(32).toString("hex");
+  const tokenHash = crypto.createHash("sha256").update(token).digest("hex");
+  await prisma.passwordResetToken.create({
+    data: {
+      userId: staff.id,
+      tokenHash,
+      expiresAt: new Date(Date.now() + 72 * 3600 * 1000),
+    },
+  });
+  const mail = await sendStaffInviteMail(staff.email, token, user.orgName);
+  if (isProduction() && !mail.sent) throw errors.server("Could not send invitation email");
+  await writeAudit({
+    organizationId: user.organizationId,
+    actor: user,
+    action: "staff.invite_resent",
+    entityType: "user",
+    entityId: staff.id,
+    target: staff.name,
+  });
+  return { ok: true, mailSent: mail.sent, previewUrl: mail.previewUrl };
+}
+
+export async function changeStaffRole(user: SessionUser, staffId: string, roleKey: string) {
+  requirePermission(user, "staff.manage");
+  if (roleKey === "owner") throw errors.forbidden("Cannot assign Owner this way");
+  const staff = await prisma.user.findFirst({
+    where: { id: staffId, organizationId: user.organizationId },
+    include: { role: true },
+  });
+  if (!staff) throw errors.notFound("Staff not found");
+  if (staff.role.key === "owner") throw errors.forbidden("Cannot change the Owner role");
+  const role = await prisma.role.findFirst({
+    where: { organizationId: user.organizationId, key: roleKey },
+  });
+  if (!role) throw errors.validation("Invalid role");
+  await prisma.user.update({ where: { id: staffId }, data: { roleId: role.id } });
+  await writeAudit({
+    organizationId: user.organizationId,
+    actor: user,
+    action: "staff.role_changed",
+    entityType: "user",
+    entityId: staffId,
+    target: staff.name,
+    changeSummary: `${staff.role.key} → ${roleKey}`,
+  });
+  return { ok: true };
+}
+
 const COLORS = ["#0d9488", "#d97706", "#db2777", "#6366f1", "#0284c7", "#7c3aed"];
 
 export async function inviteStaff(
@@ -249,7 +316,7 @@ export async function inviteStaff(
   input: { name: string; email: string; roleId?: string; roleKey?: string },
 ) {
   requirePermission(user, "staff.manage");
-  if (isProduction() && !smtpConfigured()) {
+  if (isProduction() && !mailConfigured()) {
     throw errors.server("Email delivery is not configured");
   }
   const email = input.email.trim().toLowerCase();
@@ -331,6 +398,9 @@ export async function upsertConfigItem(
     color?: string;
     icon?: string;
     websiteName?: string;
+    defaultAssigneeId?: string | null;
+    type?: string;
+    description?: string;
     key?: string;
     active?: boolean;
     isTerminal?: boolean;
@@ -353,6 +423,7 @@ export async function upsertConfigItem(
           color: input.color,
           icon: input.icon,
           websiteName: input.websiteName,
+          defaultAssigneeId: input.defaultAssigneeId === undefined ? undefined : input.defaultAssigneeId || null,
           active: input.active,
           archivedAt: input.active === false ? new Date() : input.active === true ? null : undefined,
         },
@@ -368,6 +439,7 @@ export async function upsertConfigItem(
         color: input.color || "#6366f1",
         icon: input.icon || "ph-tag",
         websiteName: input.websiteName,
+        defaultAssigneeId: input.defaultAssigneeId || null,
         sortOrder: (max._max.sortOrder || 0) + 1,
       },
     });
@@ -379,12 +451,25 @@ export async function upsertConfigItem(
     if (input.id) {
       const row = await prisma.leadSource.update({
         where: { id: input.id },
-        data: { name, active: input.active, archivedAt: input.active === false ? new Date() : input.active === true ? null : undefined },
+        data: {
+          name,
+          type: input.type,
+          description: input.description,
+          active: input.active,
+          archivedAt: input.active === false ? new Date() : input.active === true ? null : undefined,
+        },
       });
       await writeAudit({ organizationId: orgId, actor: user, action: "source.updated", entityType: "source", entityId: row.id, target: row.name });
       return row;
     }
-    const row = await prisma.leadSource.create({ data: { organizationId: orgId, name } });
+    const row = await prisma.leadSource.create({
+      data: {
+        organizationId: orgId,
+        name,
+        type: input.type || "other",
+        description: input.description || "",
+      },
+    });
     await writeAudit({ organizationId: orgId, actor: user, action: "source.created", entityType: "source", entityId: row.id, target: row.name });
     return row;
   }
@@ -608,4 +693,25 @@ export async function setRolePermission(
     changeSummary: `${permissionKey} → ${enabled ? "granted" : "revoked"}`,
   });
   return rolesMatrix(user);
+}
+
+export async function reorderCategories(user: SessionUser, ids: string[]) {
+  requirePermission(user, "settings.manage");
+  const existing = await prisma.leadCategory.findMany({
+    where: { organizationId: user.organizationId, id: { in: ids } },
+    select: { id: true },
+  });
+  if (existing.length !== ids.length) throw errors.validation("Invalid category list");
+  await prisma.$transaction(
+    ids.map((id, i) => prisma.leadCategory.update({ where: { id }, data: { sortOrder: i } })),
+  );
+  await writeAudit({
+    organizationId: user.organizationId,
+    actor: user,
+    action: "category.reordered",
+    entityType: "category",
+    entityId: user.organizationId,
+    target: "categories",
+  });
+  return { ok: true };
 }

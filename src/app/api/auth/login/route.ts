@@ -11,14 +11,15 @@ const schema = z.object({
   email: z.string().email(),
   password: z.string().min(1),
   organization: z.string().optional(),
+  remember: z.boolean().optional(),
 });
 
 export async function POST(req: NextRequest) {
   try {
     if (!rateLimit(`login:${clientIp(req)}`, 10)) throw errors.rateLimited("Too many login attempts");
-    const { email, password, organization } = schema.parse(await readJson(req));
+    const { email, password, organization, remember } = schema.parse(await readJson(req));
     const matches = await findUsersByEmail(email, {
-      statuses: ["active"],
+      statuses: ["active", "pending_verification"],
       organizationHint: organization,
     });
     if (matches.length > 1) {
@@ -30,8 +31,14 @@ export async function POST(req: NextRequest) {
     if (!user || !(await verifyPassword(password, user.passwordHash))) {
       throw errors.unauthorized("Invalid email or password");
     }
+    if (user.status === "pending_verification") {
+      throw errors.forbidden("Please enter the verification code we emailed you.", {
+        reason: "verify_otp",
+        email: user.email,
+      });
+    }
     await prisma.user.update({ where: { id: user.id }, data: { lastLoginAt: new Date() } });
-    await setSessionCookie(user.id);
+    await setSessionCookie(user.id, { remember: Boolean(remember) });
     return json({ ok: true });
   } catch (e) {
     return handleError(e);

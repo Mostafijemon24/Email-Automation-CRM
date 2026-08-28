@@ -3,7 +3,7 @@ import { z } from "zod";
 import { api } from "@/lib/api";
 import { json, readJson } from "@/lib/http";
 import { requirePermission } from "@/lib/auth";
-import { archiveConfigItem, toggleCategory, updateOrg, upsertConfigItem } from "@/lib/services/meta";
+import { archiveConfigItem, reorderCategories, toggleCategory, updateOrg, upsertConfigItem } from "@/lib/services/meta";
 
 export async function PATCH(req: NextRequest) {
   return api(req, async (user) => {
@@ -28,6 +28,9 @@ const itemSchema = z.object({
   color: z.string().optional(),
   icon: z.string().optional(),
   websiteName: z.string().optional(),
+  defaultAssigneeId: z.string().nullable().optional(),
+  type: z.string().optional(),
+  description: z.string().optional(),
   key: z.string().optional(),
   active: z.boolean().optional(),
   isTerminal: z.boolean().optional(),
@@ -51,9 +54,12 @@ export async function PUT(req: NextRequest) {
         categoryId: z.string().optional(),
         id: z.string().optional(),
         kind: z.enum(["category", "source", "status", "method", "custom_field"]).optional(),
-        active: z.boolean(),
+        active: z.boolean().optional(),
+        reorderIds: z.array(z.string()).optional(),
       })
       .parse(await readJson(req));
+    if (body.reorderIds) return json(await reorderCategories(user, body.reorderIds));
+    if (body.active === undefined) return json({ error: "active required" }, 400);
     if (body.kind && body.id) {
       if (body.kind === "category") return json(await toggleCategory(user, body.id, body.active));
       return json(await archiveConfigItem(user, body.kind, body.id));

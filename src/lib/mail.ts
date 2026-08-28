@@ -11,8 +11,46 @@ export function smtpConfigured() {
   return Boolean(process.env.SMTP_HOST && process.env.SMTP_HOST !== "mock");
 }
 
+export function postmarkConfigured() {
+  return Boolean(process.env.POSTMARK_SERVER_TOKEN);
+}
+
+export function mailConfigured() {
+  return postmarkConfigured() || smtpConfigured();
+}
+
 export function mockMailEnabled() {
   return !isProduction() && (process.env.SMTP_HOST === "mock" || process.env.MAIL_TRANSPORT === "json");
+}
+
+function postmarkStream() {
+  return process.env.POSTMARK_MESSAGE_STREAM || "outbound";
+}
+
+async function sendPostmark(input: MailInput): Promise<MailResult> {
+  const token = process.env.POSTMARK_SERVER_TOKEN || "";
+  const res = await fetch("https://api.postmarkapp.com/email", {
+    method: "POST",
+    headers: {
+      Accept: "application/json",
+      "Content-Type": "application/json",
+      "X-Postmark-Server-Token": token,
+    },
+    body: JSON.stringify({
+      From: process.env.EMAIL_FROM || "Cadence <noreply@example.com>",
+      To: input.to,
+      Subject: input.subject,
+      TextBody: input.text,
+      HtmlBody: input.html || undefined,
+      MessageStream: postmarkStream(),
+    }),
+  });
+  if (!res.ok) {
+    await res.text();
+    logError(new Error("Postmark send failed"), { code: "postmark" });
+    return { sent: false, reason: `Postmark ${res.status}` };
+  }
+  return { sent: true };
 }
 
 function envelopeFrom() {
@@ -157,6 +195,14 @@ export async function sendMail(input: MailInput): Promise<MailResult> {
     logInfo("mail.mock", { to: input.to, subject: input.subject });
     return { sent: true, reason: "mock" };
   }
+  if (postmarkConfigured()) {
+    try {
+      return await sendPostmark(input);
+    } catch (e) {
+      logError(e, { code: "postmark" });
+      return { sent: false, reason: (e as Error).message };
+    }
+  }
   if (smtpConfigured()) {
     try {
       return await sendSmtp(input);
@@ -166,9 +212,9 @@ export async function sendMail(input: MailInput): Promise<MailResult> {
     }
   }
   if (isProduction()) {
-    return { sent: false, reason: "SMTP_HOST is not configured" };
+    return { sent: false, reason: "POSTMARK_SERVER_TOKEN or SMTP_HOST is not configured" };
   }
-  return { sent: false, reason: "SMTP not configured (development)" };
+  return { sent: false, reason: "Email not configured (development)" };
 }
 
 export async function sendPasswordResetMail(email: string, token: string): Promise<MailResult> {
@@ -189,7 +235,7 @@ export async function sendPasswordResetMail(email: string, token: string): Promi
   return result;
 }
 
-export async function sendStaffInviteMail(email: string, token: string, orgName: string): Promise<MailResult> {
+export async function sendStaffInvitationEmail(email: string, token: string, orgName: string): Promise<MailResult> {
   const url = `${appUrl()}/reset-password?token=${token}`;
   const result = await sendMail({
     to: email,
@@ -202,4 +248,29 @@ export async function sendStaffInviteMail(email: string, token: string, orgName:
     return { ...result, previewUrl: url };
   }
   return result;
+}
+
+/** @deprecated use sendStaffInvitationEmail */
+export const sendStaffInviteMail = sendStaffInvitationEmail;
+
+export async function sendVerificationEmail(email: string, code: string): Promise<MailResult> {
+  const result = await sendMail({
+    to: email,
+    subject: "Your Cadence verification code",
+    text: `Your verification code is ${code}. It expires in 10 minutes. If you did not create an account, ignore this email.`,
+  });
+  if (!result.sent && !isProduction()) {
+    logInfo("Verification code prepared (not emailed)", { email });
+    console.info(`[dev] OTP for ${email} (do not use this log in production)`);
+    return { ...result, previewUrl: "console" };
+  }
+  return result;
+}
+
+export async function sendNotificationEmail(email: string, subject: string, text: string): Promise<MailResult> {
+  return sendMail({ to: email, subject, text });
+}
+
+export async function sendPasswordResetEmail(email: string, token: string): Promise<MailResult> {
+  return sendPasswordResetMail(email, token);
 }

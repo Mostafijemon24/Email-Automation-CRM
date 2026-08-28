@@ -5,7 +5,7 @@ import { prisma } from "@/lib/db";
 import { handleError, json, readJson } from "@/lib/http";
 import { rateLimit, clientIp } from "@/lib/rate-limit";
 import { errors } from "@/lib/errors";
-import { sendPasswordResetMail, smtpConfigured, mockMailEnabled } from "@/lib/mail";
+import { sendPasswordResetMail, mailConfigured, mockMailEnabled } from "@/lib/mail";
 import { isProduction } from "@/lib/config";
 import { findUsersByEmail } from "@/lib/auth-lookup";
 
@@ -28,7 +28,7 @@ export async function POST(req: NextRequest) {
       });
     }
     const user = matches[0];
-    if (isProduction() && !smtpConfigured()) {
+    if (isProduction() && !mailConfigured()) {
       throw errors.server("Email delivery is not configured");
     }
     if (user) {
@@ -53,7 +53,7 @@ export async function POST(req: NextRequest) {
     }
     return json({
       ok: true,
-      mailSent: smtpConfigured() || mockMailEnabled(),
+      mailSent: mailConfigured() || mockMailEnabled(),
       message: "If that account exists, a reset link was sent.",
     });
   } catch (e) {

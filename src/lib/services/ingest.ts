@@ -22,6 +22,8 @@ export async function ingestLead(
     utmSource?: string;
     utmMedium?: string;
     utmCampaign?: string;
+    utmContent?: string;
+    utmTerm?: string;
     forceCreate?: boolean;
   },
   origin?: string | null,
@@ -133,6 +135,8 @@ export async function ingestLead(
         utmSource: body.utmSource || null,
         utmMedium: body.utmMedium || null,
         utmCampaign: body.utmCampaign || null,
+        utmContent: body.utmContent || null,
+        utmTerm: body.utmTerm || null,
         lastContactAt: new Date(),
         nextFollowUpAt: new Date(Date.now() + 86400000),
       },
