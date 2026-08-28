@@ -38,11 +38,17 @@ export async function verifyPassword(password: string, hash: string) {
   return bcrypt.compare(password, hash);
 }
 
-export async function createSessionToken(userId: string) {
+function sessionHours(remember?: boolean) {
+  if (remember) return MAX_AGE_HOURS > 0 ? MAX_AGE_HOURS : 720;
+  return 12;
+}
+
+export async function createSessionToken(userId: string, remember?: boolean) {
+  const hours = sessionHours(remember);
   return new SignJWT({ sub: userId })
     .setProtectedHeader({ alg: "HS256" })
     .setIssuedAt()
-    .setExpirationTime(`${MAX_AGE_HOURS}h`)
+    .setExpirationTime(`${hours}h`)
     .sign(secret());
 }
 
@@ -60,15 +66,16 @@ function cookieSecure() {
   return (process.env.APP_URL || "").startsWith("https://");
 }
 
-export async function setSessionCookie(userId: string) {
-  const token = await createSessionToken(userId);
+export async function setSessionCookie(userId: string, opts?: { remember?: boolean }) {
+  const hours = sessionHours(opts?.remember);
+  const token = await createSessionToken(userId, opts?.remember);
   const jar = await cookies();
   jar.set(COOKIE, token, {
     httpOnly: true,
     sameSite: "lax",
     secure: cookieSecure(),
     path: "/",
-    maxAge: MAX_AGE_HOURS * 60 * 60,
+    maxAge: hours * 60 * 60,
   });
 }
 

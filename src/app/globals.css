@@ -1,5 +1,5 @@
 * { box-sizing: border-box; }
-html, body { margin: 0; padding: 0; min-width: 1440px; }
+html, body { margin: 0; padding: 0; min-width: 0; }
 ::selection { background: color-mix(in oklab, var(--primary) 30%, transparent); }
 
 [data-theme="light"] {
@@ -68,7 +68,11 @@ input::-webkit-caps-lock-indicator {
   margin: 0;
 }
 
-.cd-mono { font-family: var(--font-plex-mono), "IBM Plex Mono", ui-monospace, monospace; }
+.cd-login-hero {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+}
 
 .cd-nav:hover:not(.is-active) { background: var(--surface-2) !important; }
 .cd-row:hover { background: var(--surface-2) !important; }
@@ -94,7 +98,7 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
   html, body { min-width: 0; }
   .cd-shell { min-width: 0 !important; }
   .cd-login-grid { grid-template-columns: 1fr !important; }
-  .cd-login-hero { display: none; }
+  .cd-login-hero { display: none !important; }
   .cd-nav-toggle { display: grid !important; }
   .cd-sidebar {
     position: fixed !important;

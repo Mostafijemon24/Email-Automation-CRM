@@ -12,8 +12,8 @@ export class AppError extends Error {
 
 export const errors = {
   unauthorized: (msg = "Authentication required") => new AppError(401, msg, "unauthorized"),
-  forbidden: (msg = "You do not have permission to perform this action") =>
-    new AppError(403, msg, "forbidden"),
+  forbidden: (msg = "You do not have permission to perform this action", extra?: Record<string, unknown>) =>
+    new AppError(403, msg, "forbidden", extra),
   notFound: (msg = "Not found") => new AppError(404, msg, "not_found"),
   conflict: (msg: string, extra?: Record<string, unknown>) =>
     new AppError(409, msg, "conflict", extra),

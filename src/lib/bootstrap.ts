@@ -12,7 +12,21 @@ const STATUS_DEFS = [
   { key: "closed", name: "Bad Lead / Closed", color: "var(--st-closed)", icon: "ph ph-x-circle", sortOrder: 7, isTerminal: true },
 ];
 
-const SOURCES = ["Website Form", "Google Ads", "Google Business", "Facebook", "Instagram", "Organic Search", "Referral"];
+const SOURCES: { name: string; type: string; description: string }[] = [
+  { name: "Website Form", type: "website", description: "Leads from a website contact form" },
+  { name: "WordPress Form", type: "wordpress", description: "Leads from a WordPress form plugin" },
+  { name: "Google Ads", type: "ads", description: "Paid search or display campaigns" },
+  { name: "Google Business", type: "directory", description: "Google Business Profile inquiries" },
+  { name: "Facebook", type: "social", description: "Facebook ads or messages" },
+  { name: "Instagram", type: "social", description: "Instagram ads or messages" },
+  { name: "Organic Search", type: "organic", description: "People who found you in search" },
+  { name: "Referral", type: "referral", description: "Referred by a customer or partner" },
+  { name: "Manual Entry", type: "manual", description: "Added by your team" },
+  { name: "CSV Import", type: "import", description: "Uploaded from a spreadsheet" },
+  { name: "API", type: "api", description: "Sent by another system" },
+  { name: "Webhook", type: "webhook", description: "Sent automatically from a website or tool" },
+];
+
 const METHODS: [string, string][] = [
   ["Phone Call", "ph ph-phone"],
   ["SMS", "ph ph-chat-circle"],
@@ -20,6 +34,7 @@ const METHODS: [string, string][] = [
   ["WhatsApp", "ph ph-whatsapp-logo"],
   ["No Answer", "ph ph-phone-slash"],
   ["Voicemail", "ph ph-voicemail"],
+  ["Other", "ph ph-dots-three"],
 ];
 const RESULTS = [
   "No Answer",
@@ -35,7 +50,7 @@ const RESULTS = [
 ];
 const CLOSE_REASONS = ["No Response", "Not Interested", "Wrong Number", "Competitor", "Price", "Duplicate", "Invalid Lead", "Other"];
 
-export async function ensureProductionBootstrap(opts?: { organizationName?: string; timezone?: string }) {
+export async function seedGlobalPermissions() {
   for (const p of PERMISSIONS) {
     await prisma.permission.upsert({
       where: { key: p.key },
@@ -43,23 +58,11 @@ export async function ensureProductionBootstrap(opts?: { organizationName?: stri
       create: p,
     });
   }
+}
+
+export async function seedOrgDefaults(organizationId: string) {
   const allPerms = await prisma.permission.findMany();
   const permByKey = Object.fromEntries(allPerms.map((p) => [p.key, p.id]));
-
-  let org = await prisma.organization.findFirst({ orderBy: { createdAt: "asc" } });
-  if (!org) {
-    org = await prisma.organization.create({
-      data: {
-        name: opts?.organizationName || process.env.SETUP_ORG_NAME || "Cadence",
-        timezone: opts?.timezone || process.env.SETUP_TIMEZONE || "America/New_York",
-        businessType: "multi",
-        currency: "USD",
-        maxFollowUps: 5,
-        followUpClosePolicy: "confirm",
-        leadSeq: 2400,
-      },
-    });
-  }
 
   const roleNames: Record<string, string> = {
     [ROLE_KEYS.owner]: "Owner",
@@ -69,9 +72,9 @@ export async function ensureProductionBootstrap(opts?: { organizationName?: stri
   };
   for (const key of Object.values(ROLE_KEYS)) {
     const role = await prisma.role.upsert({
-      where: { organizationId_key: { organizationId: org.id, key } },
+      where: { organizationId_key: { organizationId, key } },
       update: { name: roleNames[key] },
-      create: { organizationId: org.id, key, name: roleNames[key] },
+      create: { organizationId, key, name: roleNames[key] },
     });
     const wanted = ROLE_PERMISSION_MAP[key] || [];
     for (const permKey of wanted) {
@@ -87,59 +90,102 @@ export async function ensureProductionBootstrap(opts?: { organizationName?: stri
 
   for (const s of STATUS_DEFS) {
     await prisma.leadStatus.upsert({
-      where: { organizationId_key: { organizationId: org.id, key: s.key } },
+      where: { organizationId_key: { organizationId, key: s.key } },
       update: { name: s.name, color: s.color, icon: s.icon, sortOrder: s.sortOrder, isTerminal: Boolean(s.isTerminal) },
-      create: { organizationId: org.id, ...s },
+      create: { organizationId, ...s },
     });
   }
 
-  for (const name of SOURCES) {
+  for (const src of SOURCES) {
     await prisma.leadSource.upsert({
-      where: { organizationId_name: { organizationId: org.id, name } },
-      update: {},
-      create: { organizationId: org.id, name, active: true },
+      where: { organizationId_name: { organizationId, name: src.name } },
+      update: { type: src.type, description: src.description },
+      create: { organizationId, name: src.name, type: src.type, description: src.description, active: true },
     });
   }
 
   for (let i = 0; i < METHODS.length; i++) {
     const [name, icon] = METHODS[i];
     await prisma.contactMethod.upsert({
-      where: { organizationId_name: { organizationId: org.id, name } },
+      where: { organizationId_name: { organizationId, name } },
       update: { icon, sortOrder: i },
-      create: { organizationId: org.id, name, icon, sortOrder: i },
+      create: { organizationId, name, icon, sortOrder: i },
     });
   }
   for (let i = 0; i < RESULTS.length; i++) {
     await prisma.followUpResult.upsert({
-      where: { organizationId_name: { organizationId: org.id, name: RESULTS[i] } },
+      where: { organizationId_name: { organizationId, name: RESULTS[i] } },
       update: { sortOrder: i },
-      create: { organizationId: org.id, name: RESULTS[i], sortOrder: i },
+      create: { organizationId, name: RESULTS[i], sortOrder: i },
     });
   }
   for (let i = 0; i < CLOSE_REASONS.length; i++) {
     await prisma.closeReason.upsert({
-      where: { organizationId_name: { organizationId: org.id, name: CLOSE_REASONS[i] } },
+      where: { organizationId_name: { organizationId, name: CLOSE_REASONS[i] } },
       update: { sortOrder: i },
-      create: { organizationId: org.id, name: CLOSE_REASONS[i], sortOrder: i },
+      create: { organizationId, name: CLOSE_REASONS[i], sortOrder: i },
     });
   }
 
-  const filterCount = await prisma.savedFilter.count({ where: { organizationId: org.id, userId: null } });
+  const filterCount = await prisma.savedFilter.count({ where: { organizationId, userId: null } });
   if (filterCount === 0) {
     await prisma.savedFilter.createMany({
       data: [
-        { organizationId: org.id, name: "My Overdue", flag: "overdue" },
-        { organizationId: org.id, name: "Due Today", flag: "today" },
-        { organizationId: org.id, name: "Converted", flag: "converted" },
+        { organizationId, name: "My Overdue", flag: "overdue" },
+        { organizationId, name: "Due Today", flag: "today" },
+        { organizationId, name: "Converted", flag: "converted" },
       ],
     });
   }
-  const ruleCount = await prisma.assignmentRule.count({ where: { organizationId: org.id } });
+  const ruleCount = await prisma.assignmentRule.count({ where: { organizationId } });
   if (ruleCount === 0) {
     await prisma.assignmentRule.create({
-      data: { organizationId: org.id, name: "Category default assignee", strategy: "category_default", active: true },
+      data: { organizationId, name: "Category default assignee", strategy: "category_default", active: true },
     });
   }
+}
 
+/** Always creates a new tenant. Used by self-serve registration. */
+export async function provisionOrganization(opts: { name: string; timezone?: string }) {
+  await seedGlobalPermissions();
+  const org = await prisma.organization.create({
+    data: {
+      name: opts.name.trim() || "My business",
+      timezone: opts.timezone || "America/New_York",
+      businessType: "multi",
+      currency: "USD",
+      maxFollowUps: 5,
+      followUpClosePolicy: "confirm",
+      leadSeq: 2400,
+    },
+  });
+  await seedOrgDefaults(org.id);
+  return org;
+}
+
+/**
+ * First-owner / VPS bootstrap only. Reuses the oldest org if one already exists
+ * (production seed). Does not create extra tenants.
+ */
+export async function ensureProductionBootstrap(opts?: { organizationName?: string; timezone?: string }) {
+  await seedGlobalPermissions();
+  let org = await prisma.organization.findFirst({ orderBy: { createdAt: "asc" } });
+  if (!org) {
+    org = await provisionOrganization({
+      name: opts?.organizationName || process.env.SETUP_ORG_NAME || "Cadence",
+      timezone: opts?.timezone || process.env.SETUP_TIMEZONE || "America/New_York",
+    });
+    return org;
+  }
+  if (opts?.organizationName || opts?.timezone) {
+    org = await prisma.organization.update({
+      where: { id: org.id },
+      data: {
+        name: opts.organizationName || org.name,
+        timezone: opts.timezone || org.timezone,
+      },
+    });
+  }
+  await seedOrgDefaults(org.id);
   return org;
 }

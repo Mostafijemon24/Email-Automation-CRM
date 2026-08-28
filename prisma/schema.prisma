@@ -16,6 +16,7 @@ model Organization {
   maxFollowUps          Int      @default(5) @map("max_follow_ups")
   followUpClosePolicy   String   @default("confirm") @map("follow_up_close_policy")
   leadSeq               Int      @default(2400) @map("lead_seq")
+  setupCompletedAt      DateTime? @map("setup_completed_at")
   createdAt             DateTime @default(now()) @map("created_at")
   updatedAt             DateTime @updatedAt @map("updated_at")
 
@@ -35,6 +36,7 @@ model Organization {
   closeReasons      CloseReason[]
   savedFilters      SavedFilter[]
   assignmentRules   AssignmentRule[]
+  importJobs        ImportJob[]
 
   @@map("organizations")
 }
@@ -49,9 +51,10 @@ model User {
   roleId         String    @map("role_id")
   status         String    @default("active")
   color          String    @default("#6366f1")
-  lastLoginAt    DateTime? @map("last_login_at")
-  createdAt      DateTime  @default(now()) @map("created_at")
-  updatedAt      DateTime  @updatedAt @map("updated_at")
+  lastLoginAt      DateTime? @map("last_login_at")
+  emailVerifiedAt  DateTime? @map("email_verified_at")
+  createdAt        DateTime  @default(now()) @map("created_at")
+  updatedAt        DateTime  @updatedAt @map("updated_at")
 
   organization           Organization       @relation(fields: [organizationId], references: [id], onDelete: Restrict)
   role                   Role               @relation(fields: [roleId], references: [id], onDelete: Restrict)
@@ -70,6 +73,8 @@ model User {
   passwordResets         PasswordResetToken[]
   savedFilters           SavedFilter[]
   staffInvitesSent       StaffInvite[]      @relation("StaffInviteActor")
+  emailOtps              EmailOtp[]
+  importJobs             ImportJob[]
 
   @@unique([organizationId, email])
   @@index([organizationId, status])
@@ -177,6 +182,8 @@ model LeadSource {
   id             String    @id @default(cuid())
   organizationId String    @map("organization_id")
   name           String
+  type           String    @default("other")
+  description    String    @default("")
   active         Boolean   @default(true)
   archivedAt     DateTime? @map("archived_at")
   createdAt      DateTime  @default(now()) @map("created_at")
@@ -233,6 +240,8 @@ model Lead {
   utmSource       String?   @map("utm_source")
   utmMedium       String?   @map("utm_medium")
   utmCampaign     String?   @map("utm_campaign")
+  utmContent      String?   @map("utm_content")
+  utmTerm         String?   @map("utm_term")
   lastContactAt   DateTime? @map("last_contact_at")
   nextFollowUpAt  DateTime? @map("next_follow_up_at")
   convertedAt     DateTime? @map("converted_at")
@@ -589,4 +598,45 @@ model AssignmentRule {
   organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
 
   @@map("assignment_rules")
+}
+
+model EmailOtp {
+  id         String    @id @default(cuid())
+  email      String
+  purpose    String
+  codeHash   String    @map("code_hash")
+  expiresAt  DateTime  @map("expires_at")
+  consumedAt DateTime? @map("consumed_at")
+  attempts   Int       @default(0)
+  lastSentAt DateTime  @map("last_sent_at")
+  userId     String?   @map("user_id")
+  createdAt  DateTime  @default(now()) @map("created_at")
+
+  user User? @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([email, purpose])
+  @@map("email_otps")
+}
+
+model ImportJob {
+  id              String    @id @default(cuid())
+  organizationId  String    @map("organization_id")
+  userId          String    @map("user_id")
+  filename        String
+  status          String    @default("preview")
+  mapping         String    @default("{}")
+  rowCount        Int       @default(0) @map("row_count")
+  createdCount    Int       @default(0) @map("created_count")
+  skippedCount    Int       @default(0) @map("skipped_count")
+  duplicateCount  Int       @default(0) @map("duplicate_count")
+  failedCount     Int       @default(0) @map("failed_count")
+  errorReport     String    @default("[]") @map("error_report")
+  createdAt       DateTime  @default(now()) @map("created_at")
+  completedAt     DateTime? @map("completed_at")
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  user         User         @relation(fields: [userId], references: [id], onDelete: Restrict)
+
+  @@index([organizationId, createdAt])
+  @@map("import_jobs")
 }
