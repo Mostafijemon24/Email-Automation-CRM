@@ -7,6 +7,7 @@ import { getOrgStatus } from "../tenant";
 import { notify, writeActivity, writeAudit } from "./activity";
 import { findDuplicates, nextPublicId, serializeLead, reloadLead } from "./leads";
 import { resolveDefaultAssignee } from "./assignment";
+import { resolveCategoryMatch } from "../ingest-category";
 
 export async function ingestLead(
   apiKey: string,
@@ -81,22 +82,27 @@ export async function ingestLead(
   }
 
   const newStatus = await getOrgStatus(website.organizationId, "new");
-  let category = body.category
-    ? await prisma.leadCategory.findFirst({
-        where: {
-          organizationId: website.organizationId,
-          archivedAt: null,
-          name: { equals: body.category },
-        },
-      })
-    : await prisma.leadCategory.findFirst({
-        where: { organizationId: website.organizationId, websiteName: website.name, active: true },
-        orderBy: { sortOrder: "asc" },
-      });
-  if (!category) {
-    category = await prisma.leadCategory.findFirst({
-      where: { organizationId: website.organizationId, active: true },
-      orderBy: { sortOrder: "asc" },
+  const orgCategories = await prisma.leadCategory.findMany({
+    where: { organizationId: website.organizationId, archivedAt: null },
+    orderBy: { sortOrder: "asc" },
+  });
+  const matched = resolveCategoryMatch(orgCategories, body.category, website.name);
+  let category = matched.existing;
+  if (!category && matched.createName) {
+    const max = await prisma.leadCategory.aggregate({
+      where: { organizationId: website.organizationId },
+      _max: { sortOrder: true },
+    });
+    category = await prisma.leadCategory.create({
+      data: {
+        organizationId: website.organizationId,
+        name: matched.createName,
+        color: "#6366f1",
+        icon: "ph-tag",
+        websiteName: website.name,
+        sortOrder: (max._max.sortOrder || 0) + 1,
+        active: true,
+      },
     });
   }
   const form = body.form

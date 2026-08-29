@@ -2,7 +2,7 @@ import { NextRequest } from "next/server";
 import { z } from "zod";
 import { api } from "@/lib/api";
 import { json, readJson } from "@/lib/http";
-import { getLeadDetail, updateLead } from "@/lib/services/leads";
+import { archiveLead, getLeadDetail, updateLead } from "@/lib/services/leads";
 
 export async function GET(req: NextRequest, ctx: { params: Promise<{ id: string }> }) {
   return api(req, async (user) => {
@@ -28,5 +28,12 @@ export async function PATCH(req: NextRequest, ctx: { params: Promise<{ id: strin
     const { id } = await ctx.params;
     const body = patchSchema.parse(await readJson(req));
     return json(await updateLead(user, id, body));
+  });
+}
+
+export async function DELETE(req: NextRequest, ctx: { params: Promise<{ id: string }> }) {
+  return api(req, async (user) => {
+    const { id } = await ctx.params;
+    return json(await archiveLead(user, id));
   });
 }

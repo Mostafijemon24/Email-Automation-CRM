@@ -633,6 +633,7 @@ export default function CadenceApp() {
                 canAppt={has("appointments.create") && Boolean(detail.canAppointment)}
                 canAudit={has("audit.view")}
                 canEdit={has("leads.edit")}
+                canClear={has("leads.delete")}
                 onEditFu={(f) => {
                   setForm({
                     fuId: f.id || "",
@@ -655,12 +656,25 @@ export default function CadenceApp() {
                   if (p) window.location.href = "tel:" + p;
                   showToast(p ? "Opening dialer…" : "No phone number", "ph ph-phone");
                 }}
+                onEmail={() => {
+                  const e = (detail.email || "").trim();
+                  if (e) window.location.href = "mailto:" + e;
+                  showToast(e ? "Opening email…" : "No email address", "ph ph-envelope-simple", "var(--st-new)");
+                }}
                 onSms={() => {
                   const p = (detail.phone || "").replace(/\D/g, "");
                   if (p) window.location.href = "sms:" + p;
                   showToast(p ? "Opening messages…" : "No phone number", "ph ph-chat-circle", "var(--st-new)");
                 }}
                 onWa={() => { window.open("https://wa.me/" + (detail.phone || "").replace(/\D/g, ""), "_blank"); showToast("WhatsApp opened", "ph ph-whatsapp-logo"); }}
+                onClear={() => {
+                  if (!window.confirm(`Clear ${detail.name} from the lead list? This archives the lead.`)) return;
+                  void run(async () => {
+                    await api(`/api/leads/${detail.id}`, { method: "DELETE" });
+                    setDetail(null);
+                    go("leads");
+                  }, "Lead cleared", "ph ph-trash", "var(--st-overdue)");
+                }}
               />
             )}
             {screen === "queue" && queue && <QueueView queue={queue} onOpen={openLead} onFollow={(id) => openModal("followup", id)} />}
@@ -1172,12 +1186,12 @@ function LeadsTable({ leads, filters, setFilters, boot, selected, setSelected, s
   );
 }
 
-function LeadDetailView({ lead, tab, setTab, onBack, onFollow, onAssign, onConvert, onClose, onAppt, onInterested, onReopen, onCall, onSms, onWa, onEdit, canAssign, canConvert, canClose, canFollow, canAppt, canAudit, canEdit, canEditFu, onEditFu, onApptStatus }: {
+function LeadDetailView({ lead, tab, setTab, onBack, onFollow, onAssign, onConvert, onClose, onAppt, onInterested, onReopen, onCall, onEmail, onSms, onWa, onEdit, onClear, canAssign, canConvert, canClose, canFollow, canAppt, canAudit, canEdit, canClear, canEditFu, onEditFu, onApptStatus }: {
   lead: LeadDetail; tab: string; setTab: (t: string) => void; onBack: () => void;
   onFollow: () => void; onAssign: () => void; onConvert: () => void; onClose: () => void; onAppt: () => void;
-  onInterested: () => void; onReopen: () => void; onCall: () => void; onSms: () => void; onWa: () => void;
-  onEdit?: () => void; canAssign?: boolean; canConvert?: boolean; canClose?: boolean; canFollow?: boolean; canAppt?: boolean; canAudit?: boolean; canEdit?: boolean;
-  canEditFu?: boolean; onEditFu?: (f: LeadDetail["followUps"][number]) => void;
+  onInterested: () => void; onReopen: () => void; onCall: () => void; onEmail: () => void; onSms: () => void; onWa: () => void;
+  onEdit?: () => void; onClear?: () => void; canAssign?: boolean; canConvert?: boolean; canClose?: boolean; canFollow?: boolean; canAppt?: boolean; canAudit?: boolean; canEdit?: boolean;
+  canClear?: boolean; canEditFu?: boolean; onEditFu?: (f: LeadDetail["followUps"][number]) => void;
   onApptStatus?: (id: string, status: string) => void;
 }) {
   const facts = [
@@ -1213,10 +1227,12 @@ function LeadDetailView({ lead, tab, setTab, onBack, onFollow, onAssign, onConve
             </div>
             <div style={{ display: "flex", gap: 7, flexWrap: "wrap", marginTop: 16, paddingTop: 16, borderTop: "1px solid var(--border)" }}>
               <button onClick={onCall} className="cd-callbtn" style={actBtn}><i className="ph ph-phone" style={{ color: "var(--st-converted)" }} />Call</button>
+              <button onClick={onEmail} className="cd-emailbtn" style={actBtn}><i className="ph ph-envelope-simple" style={{ color: "var(--st-new)" }} />Email</button>
               <button onClick={onSms} style={actBtn}><i className="ph ph-chat-circle" style={{ color: "var(--st-new)" }} />SMS</button>
               <button onClick={onWa} style={actBtn}><i className="ph ph-whatsapp-logo" style={{ color: "var(--st-converted)" }} />WhatsApp</button>
               <div style={{ flex: 1 }} />
               {canEdit && <button onClick={onEdit} style={{ display: "flex", alignItems: "center", gap: 6, padding: "8px 13px", border: "1px solid var(--border)", borderRadius: 8, background: "var(--surface-2)", color: "var(--fg)", cursor: "pointer", fontFamily: "inherit", fontSize: 12, fontWeight: 600 }}><i className="ph ph-pencil-simple" />Edit</button>}
+              {canClear && onClear && <button onClick={onClear} className="cd-closebtn" style={{ display: "flex", alignItems: "center", gap: 6, padding: "8px 13px", border: "1px solid var(--border)", borderRadius: 8, background: "var(--surface-2)", color: "var(--st-overdue)", cursor: "pointer", fontFamily: "inherit", fontSize: 12, fontWeight: 600 }}><i className="ph ph-trash" />Clear Lead</button>}
               {canFollow && <button onClick={onFollow} className="cd-primary" style={{ display: "flex", alignItems: "center", gap: 6, padding: "8px 13px", border: "none", borderRadius: 8, background: "var(--primary)", color: "var(--primary-fg)", cursor: "pointer", fontFamily: "inherit", fontSize: 12, fontWeight: 600 }}><i className="ph-bold ph-plus" />Add Follow-Up</button>}
             </div>
           </div>
@@ -1282,6 +1298,7 @@ function LeadDetailView({ lead, tab, setTab, onBack, onFollow, onAssign, onConve
               {lead.allowedTransitions?.includes("interested") && <button onClick={onInterested} className="cd-sidebtn" style={sideBtn}><i className="ph ph-star" style={{ color: "var(--st-interested)" }} />Mark Interested</button>}
               {canConvert && <button onClick={onConvert} className="cd-convert" style={{ ...sideBtn, padding: "10px 12px", border: "none", background: "var(--st-converted)", color: "#fff", fontWeight: 600 }}><i className="ph-bold ph-check-circle" />Mark as Converted</button>}
               {canClose && <button onClick={onClose} className="cd-closebtn" style={{ ...sideBtn, color: "var(--st-overdue)" }}><i className="ph ph-x-circle" />Close Lead</button>}
+              {canClear && onClear && <button onClick={onClear} className="cd-closebtn" style={{ ...sideBtn, color: "var(--st-overdue)" }}><i className="ph ph-trash" />Clear Lead</button>}
               {lead.canReopen && <button onClick={onReopen} style={sideBtn}><i className="ph ph-arrow-counter-clockwise" style={{ color: "var(--primary)" }} />Reopen Lead</button>}
             </div>
             {lead.appointments && lead.appointments.length > 0 && onApptStatus && (
