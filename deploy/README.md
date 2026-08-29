@@ -1,33 +1,34 @@
-# Hostinger VPS staging deploy (do not use against live email.avonixai.com)
+# Live Cadence deploy (https://email.avonixai.com)
 
-Live Cadence stays at `/var/www/cadence`, PM2 name `cadence`, port **3020**, SQLite `prod.db`.
-
-Staging uses a **new** directory, database, secrets, and port:
-
-- App dir: `/var/www/cadence-staging`
-- PM2 name: `cadence-staging`
+- App dir: `/var/www/cadence`
+- PM2 name: `cadence`
 - Bind: `127.0.0.1:3021`
-- Hostname: `staging-email.avonixai.com` (DNS A record, additive)
+- Database: PostgreSQL (do not use SQLite on the VPS)
+- Public URL: https://email.avonixai.com
 
 Do **not** bind Cadence to `127.0.0.1:3000` on this VPS. That port is already `avonix-social-web`.
 
-## Application deploy (no database)
+Never run: `prisma migrate deploy`, `prisma migrate reset`, `npm run db:seed`.
+
+## Application deploy (no database wipe)
 
 ```bash
-cd /var/www/cadence-staging
-git pull origin main
+cd /var/www/cadence
+git config core.sshCommand "ssh -i /root/.ssh/cadence_github_deploy -o IdentitiesOnly=yes"
+git fetch origin
+git reset --hard origin/main
 bash deploy/deploy.sh
 curl -fsS http://127.0.0.1:3021/api/health
+curl -fsS https://email.avonixai.com/api/health
 ```
 
-`deploy.sh` refuses to run inside `/var/www/cadence` and never runs migrate/reset/seed.
-
-## Database (explicit, empty Postgres only)
+## Empty database only (destructive)
 
 ```bash
 CONFIRM=APPLY_EMPTY_POSTGRES bash deploy/apply-postgres-baseline.sh
+psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f prisma/postgres/0002_auth_import_setup.sql
 npm run db:seed:production
-# then POST /api/setup with header x-setup-secret
+# then POST /api/setup with header x-setup-secret  (only if there are zero users)
 ```
 
-Never: `prisma migrate deploy`, `prisma migrate reset`, `npm run db:seed`.
+Full steps: `docs/DEPLOY.md`.

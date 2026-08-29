@@ -108,6 +108,8 @@ export default function CadenceApp() {
   const [showPassword2, setShowPassword2] = useState(false);
   const [remember, setRemember] = useState(true);
   const [regName, setRegName] = useState("");
+  const [regFirst, setRegFirst] = useState("");
+  const [regLast, setRegLast] = useState("");
   const [regOrg, setRegOrg] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
   const [acceptTerms, setAcceptTerms] = useState(false);
@@ -230,7 +232,7 @@ export default function CadenceApp() {
       const r = await api<{ email: string; previewCode?: string; mailSent?: boolean }>("/api/auth/register", {
         method: "POST",
         body: JSON.stringify({
-          name: regName,
+          name: `${regFirst} ${regLast}`.trim() || regName,
           email,
           password,
           confirmPassword,
@@ -383,8 +385,16 @@ export default function CadenceApp() {
                 </>
               ) : authView === "register" ? (
                 <>
-                  <label style={{ fontSize: 12, fontWeight: 600, color: "var(--fg-2)" }}>Your name</label>
-                  <input value={regName} onChange={(e) => setRegName(e.target.value)} autoComplete="name" style={{ width: "100%", margin: "6px 0 12px", padding: "11px 12px", border: "1px solid var(--border-2)", borderRadius: 9, background: "var(--surface)", color: "var(--fg)", fontSize: 13, fontFamily: "inherit", boxSizing: "border-box" }} />
+                  <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10 }}>
+                    <div>
+                      <label style={{ fontSize: 12, fontWeight: 600, color: "var(--fg-2)" }}>First name</label>
+                      <input value={regFirst} onChange={(e) => { setRegFirst(e.target.value); setRegName(`${e.target.value} ${regLast}`.trim()); }} autoComplete="given-name" style={{ width: "100%", margin: "6px 0 12px", padding: "11px 12px", border: "1px solid var(--border-2)", borderRadius: 9, background: "var(--surface)", color: "var(--fg)", fontSize: 13, fontFamily: "inherit", boxSizing: "border-box" }} />
+                    </div>
+                    <div>
+                      <label style={{ fontSize: 12, fontWeight: 600, color: "var(--fg-2)" }}>Last name</label>
+                      <input value={regLast} onChange={(e) => { setRegLast(e.target.value); setRegName(`${regFirst} ${e.target.value}`.trim()); }} autoComplete="family-name" style={{ width: "100%", margin: "6px 0 12px", padding: "11px 12px", border: "1px solid var(--border-2)", borderRadius: 9, background: "var(--surface)", color: "var(--fg)", fontSize: 13, fontFamily: "inherit", boxSizing: "border-box" }} />
+                    </div>
+                  </div>
                   <label style={{ fontSize: 12, fontWeight: 600, color: "var(--fg-2)" }}>Business name</label>
                   <input value={regOrg} onChange={(e) => setRegOrg(e.target.value)} autoComplete="organization" style={{ width: "100%", margin: "6px 0 12px", padding: "11px 12px", border: "1px solid var(--border-2)", borderRadius: 9, background: "var(--surface)", color: "var(--fg)", fontSize: 13, fontFamily: "inherit", boxSizing: "border-box" }} />
                   <label style={{ fontSize: 12, fontWeight: 600, color: "var(--fg-2)" }}>Email</label>
@@ -947,7 +957,7 @@ function StaffDash({ dash, meId, onOpen, onFollow }: { dash: Dash; meId: string;
       </div>
       <div style={{ display: "grid", gridTemplateColumns: "1.4fr 1fr", gap: 16, marginTop: 16 }}>
         <div style={{ ...card, overflow: "hidden" }}>
-          <div style={{ padding: "14px 16px", borderBottom: "1px solid var(--border)", display: "flex", alignItems: "center", gap: 8 }}><i className="ph-bold ph-fire" style={{ color: "var(--st-interested)" }} /><span style={{ fontWeight: 600, fontSize: 13.5 }}>Today&apos;s priority</span><span style={{ marginLeft: "auto", fontSize: 11, color: "var(--fg-3)", fontFamily: MONO }}>{dash.attention.length}</span></div>
+          <div style={{ padding: "14px 16px", borderBottom: "1px solid var(--border)", display: "flex", alignItems: "center", gap: 8 }}><i className="ph-bold ph-fire" style={{ color: "var(--st-interested)" }} /><span style={{ fontWeight: 600, fontSize: 13.5 }}>Today&apos;s Priority</span><span style={{ marginLeft: "auto", fontSize: 11, color: "var(--fg-3)", fontFamily: MONO }}>{dash.attention.length}</span></div>
           {dash.attention.map((a) => (
             <div key={a.id} style={{ display: "flex", alignItems: "center", gap: 11, padding: "11px 16px", borderBottom: "1px solid var(--border)" }}>
               <span style={{ width: 7, height: 7, borderRadius: "50%", flexShrink: 0, background: a.overdue ? "var(--st-overdue)" : "var(--st-followup)" }} />
@@ -958,7 +968,7 @@ function StaffDash({ dash, meId, onOpen, onFollow }: { dash: Dash; meId: string;
           ))}
         </div>
         <div style={{ ...card, padding: 16 }}>
-          <div style={{ fontWeight: 600, fontSize: 13.5, marginBottom: 14 }}>My performance</div>
+          <div style={{ fontWeight: 600, fontSize: 13.5, marginBottom: 14 }}>My Performance</div>
           {[["Contacted", mine?.contacted || 0, "var(--fg)"], ["Appointments", mine?.appointments || 0, "var(--st-appt)"], ["Converted", mine?.converted || 0, "var(--st-converted)"], ["Conversion rate", (mine?.cr || 0) + "%", "var(--st-converted)"], ["Overdue", mine?.overdue || 0, mine?.overdue ? "var(--st-overdue)" : "var(--fg)"]].map((p) => (
             <div key={String(p[0])} style={{ display: "flex", alignItems: "center", justifyContent: "space-between", padding: "9px 0", borderBottom: "1px solid var(--border)" }}>
               <span style={{ fontSize: 12.5, color: "var(--fg-2)" }}>{p[0]}</span>

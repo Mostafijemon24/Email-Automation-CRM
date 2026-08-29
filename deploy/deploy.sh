@@ -1,22 +1,22 @@
 #!/usr/bin/env bash
-# Safe application deploy for STAGING.
-# Does NOT migrate, reset, seed, change DNS, or touch /var/www/cadence (live).
+# Live application deploy for https://email.avonixai.com
+# Does NOT migrate, reset, or seed. Never run prisma migrate deploy/reset or npm run db:seed.
 set -euo pipefail
 
 LIVE_DIR="/var/www/cadence"
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT"
 
-if [ "$(pwd -P)" = "$LIVE_DIR" ] || [ "${PWD%/}" = "$LIVE_DIR" ]; then
-  echo "Refusing to deploy into live Cadence ($LIVE_DIR)."
-  echo "Clone this repo to /var/www/cadence-staging and run from there."
+if [ "$(pwd -P)" != "$LIVE_DIR" ] && [ "${PWD%/}" != "$LIVE_DIR" ]; then
+  echo "This script deploys live Cadence only."
+  echo "Expected directory: $LIVE_DIR (got $PWD)"
   exit 1
 fi
 
 if [ "${1:-}" = "migrate" ] || [ "${1:-}" = "reset" ] || [ "${1:-}" = "seed" ]; then
   echo "This script never runs database migrations, reset, or seed."
-  echo "Baseline: bash deploy/apply-postgres-baseline.sh"
-  echo "Seed:     npm run db:seed:production   (explicit, after baseline)"
+  echo "Empty DB baseline: CONFIRM=APPLY_EMPTY_POSTGRES bash deploy/apply-postgres-baseline.sh"
+  echo "Then: npm run db:seed:production   (org defaults only, no demo leads)"
   exit 1
 fi
 
@@ -31,21 +31,23 @@ case "$url" in
     npm run build:postgres
     ;;
   *)
-    echo "DATABASE_URL is not PostgreSQL. Staging/production must use PostgreSQL."
+    echo "DATABASE_URL is not PostgreSQL. Live Cadence must use PostgreSQL."
     echo "Local sqlite builds: npm run build"
     exit 1
     ;;
 esac
 
 if command -v pm2 >/dev/null 2>&1; then
-  if pm2 describe cadence-staging >/dev/null 2>&1; then
-    pm2 restart cadence-staging --update-env
+  if pm2 describe cadence >/dev/null 2>&1; then
+    pm2 restart cadence --update-env
   else
-    pm2 start deploy/ecosystem.staging.cjs
+    pm2 start node_modules/next/dist/bin/next --name cadence -- start -H 127.0.0.1 -p 3021
   fi
   pm2 save
 else
-  echo "PM2 not found. Start with: npx pm2 start deploy/ecosystem.staging.cjs"
+  echo "PM2 not found. Start with:"
+  echo "  pm2 start node_modules/next/dist/bin/next --name cadence -- start -H 127.0.0.1 -p 3021"
 fi
 
 echo "Deploy finished. Check: curl -fsS http://127.0.0.1:3021/api/health"
+echo "Public: curl -fsS https://email.avonixai.com/api/health"
