@@ -611,8 +611,25 @@ export default function CadenceApp() {
                     showToast((e as Error).message, "ph ph-warning", "var(--st-overdue)");
                   }
                 }}
+                canClear={has("leads.delete") || has("leads.edit")}
+                onClearLead={(id, name) => {
+                  if (!window.confirm(`Clear ${name} from the lead list? This archives the lead.`)) return;
+                  void run(async () => {
+                    await api(`/api/leads/${id}`, { method: "DELETE" });
+                  }, "Lead cleared", "ph ph-trash", "var(--st-overdue)");
+                }}
                 onBulk={(action) => {
                   if (action === "export") { if (has("leads.export")) window.location.href = "/api/leads/export"; return; }
+                  if (action === "archive") {
+                    const ids = Object.keys(selected).filter((k) => selected[k]);
+                    if (!ids.length) return;
+                    if (!window.confirm(`Clear ${ids.length} lead${ids.length === 1 ? "" : "s"} from the list? This archives them.`)) return;
+                    void run(async () => {
+                      await api("/api/leads/bulk", { method: "POST", body: JSON.stringify({ ids, action: "archive" }) });
+                      setSelected({});
+                    }, `${ids.length} lead${ids.length === 1 ? "" : "s"} cleared`, "ph ph-trash", "var(--st-overdue)");
+                    return;
+                  }
                   setForm({ action, assignedUserId: boot?.staff.find(s => s.roleKey === "staff")?.id || "", statusKey: "contacted", reason: boot?.closeReasons[0]?.name || "Other", tag: "" });
                   setModal("bulk");
                 }}
@@ -633,7 +650,7 @@ export default function CadenceApp() {
                 canAppt={has("appointments.create") && Boolean(detail.canAppointment)}
                 canAudit={has("audit.view")}
                 canEdit={has("leads.edit")}
-                canClear={has("leads.delete")}
+                canClear={has("leads.delete") || has("leads.edit")}
                 onEditFu={(f) => {
                   setForm({
                     fuId: f.id || "",
@@ -842,7 +859,7 @@ export default function CadenceApp() {
                   {has("leads.edit") && <option value="status">Set status</option>}
                   {has("leads.edit") && <option value="tag">Add tag</option>}
                   {has("leads.edit") && <option value="close">Close</option>}
-                  {has("leads.delete") && <option value="archive">Archive</option>}
+                  {(has("leads.delete") || has("leads.edit")) && <option value="archive">Archive</option>}
                 </select>
                 {form.action === "assign" && <div style={{ marginTop: 12 }}><label style={lbl}>Staff</label><select value={form.assignedUserId} onChange={(e) => setForm({ ...form, assignedUserId: e.target.value })} style={inp}>{boot?.staff.filter(s => s.roleKey !== "owner").map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}</select></div>}
                 {form.action === "status" && <div style={{ marginTop: 12 }}><label style={lbl}>Status</label><select value={form.statusKey} onChange={(e) => setForm({ ...form, statusKey: e.target.value })} style={inp}>{boot?.statuses.filter(s => !s.isTerminal).map((s) => <option key={s.key} value={s.key}>{s.name}</option>)}</select></div>}
@@ -1061,7 +1078,7 @@ function StaffDash({ dash, meId, onOpen, onFollow }: { dash: Dash; meId: string;
   );
 }
 
-function LeadsTable({ leads, filters, setFilters, boot, selected, setSelected, sortCol, sortDir, setSort, page, pages, setPage, onOpen, onBulk, onSaveFilter, onDeleteFilter }: {
+function LeadsTable({ leads, filters, setFilters, boot, selected, setSelected, sortCol, sortDir, setSort, page, pages, setPage, onOpen, onBulk, onSaveFilter, onDeleteFilter, canClear, onClearLead }: {
   leads: { data: LeadRow[]; total: number; page: number; pageCount: number } | null;
   filters: typeof emptyFilters;
   setFilters: (f: typeof emptyFilters) => void; boot: Bootstrap;
@@ -1070,6 +1087,7 @@ function LeadsTable({ leads, filters, setFilters, boot, selected, setSelected, s
   page: number; pages: number; setPage: (n: number) => void;
   onOpen: (id: string) => void; onBulk: (a: string) => void;
   onSaveFilter: (name: string) => void; onDeleteFilter: (id: string) => void;
+  canClear?: boolean; onClearLead?: (id: string, name: string) => void;
 }) {
   const [saveName, setSaveName] = useState("Today's Hot Leads");
   const slice = leads?.data || [];
@@ -1130,7 +1148,8 @@ function LeadsTable({ leads, filters, setFilters, boot, selected, setSelected, s
           <button onClick={() => onBulk("assign")} style={chipBtn}><i className="ph ph-user-switch" /> Assign</button>
           <button onClick={() => onBulk("status")} style={chipBtn}><i className="ph ph-tag" /> Set status</button>
           <button onClick={() => onBulk("close")} style={{ ...chipBtn, color: "var(--st-overdue)" }}><i className="ph ph-x-circle" /> Close</button>
-          <button onClick={() => setSelected({})} style={{ marginLeft: "auto", border: "none", background: "none", color: "var(--fg-3)", cursor: "pointer", fontFamily: "inherit", fontSize: 12 }}>Clear</button>
+          {canClear && <button onClick={() => onBulk("archive")} style={{ ...chipBtn, color: "var(--st-overdue)" }}><i className="ph ph-trash" /> Clear leads</button>}
+          <button onClick={() => setSelected({})} style={{ marginLeft: "auto", border: "none", background: "none", color: "var(--fg-3)", cursor: "pointer", fontFamily: "inherit", fontSize: 12 }}>Deselect</button>
         </div>
       )}
       <div style={{ ...card, overflow: "hidden" }}>
@@ -1141,6 +1160,7 @@ function LeadsTable({ leads, filters, setFilters, boot, selected, setSelected, s
               {cols.map((c) => (
                 <th key={c.l} onClick={() => c.k && setSort(c.k)} style={{ padding: "9px 12px", textAlign: "left", fontSize: 10.5, fontWeight: 600, letterSpacing: ".04em", textTransform: "uppercase", color: "var(--fg-3)", whiteSpace: "nowrap", cursor: c.k ? "pointer" : "default", userSelect: "none" }}>{c.l} {c.k ? <i className={sortCol === c.k ? (sortDir === "asc" ? "ph-bold ph-caret-up" : "ph-bold ph-caret-down") : "ph ph-arrows-down-up"} style={{ fontSize: 11, color: "var(--primary)" }} /> : null}</th>
               ))}
+              {canClear ? <th style={{ width: 44, padding: "9px 8px", textAlign: "center", fontSize: 10.5, fontWeight: 600, letterSpacing: ".04em", textTransform: "uppercase", color: "var(--fg-3)" }}>Clear</th> : null}
               <th style={{ width: 40 }} />
             </tr></thead>
             <tbody>
@@ -1161,6 +1181,11 @@ function LeadsTable({ leads, filters, setFilters, boot, selected, setSelected, s
                   <td style={{ padding: "9px 12px", fontSize: 11, color: "var(--fg-3)", whiteSpace: "nowrap" }}>{rel(l.lastContactAt)}</td>
                   <td style={{ padding: "9px 12px" }}><span style={{ fontSize: 11, fontWeight: 600, color: l.overdue ? "var(--st-overdue)" : l.dueToday ? "var(--st-followup)" : "var(--fg-2)", whiteSpace: "nowrap" }}>{l.nextFollowUpAt ? (l.overdue ? "Overdue " + rel(l.nextFollowUpAt) : rel(l.nextFollowUpAt)) : "—"}</span></td>
                   <td style={{ padding: "9px 12px", textAlign: "center", fontFamily: MONO, fontSize: 11.5, color: "var(--fg-2)" }}>{l.followUpCount}</td>
+                  {canClear && onClearLead ? (
+                    <td style={{ padding: "9px 6px", textAlign: "center" }}>
+                      <button type="button" title="Clear lead" className="cd-closebtn" onClick={(e) => { e.stopPropagation(); onClearLead(l.id, l.name); }} style={{ width: 30, height: 30, border: "1px solid var(--border)", borderRadius: 8, background: "var(--surface-2)", color: "var(--st-overdue)", cursor: "pointer" }}><i className="ph ph-trash" /></button>
+                    </td>
+                  ) : null}
                   <td onClick={() => onOpen(l.id)} className="cd-arrow" style={{ padding: "9px 12px", textAlign: "center", cursor: "pointer", color: "var(--fg-3)" }}><i className="ph ph-arrow-right" /></td>
                 </tr>
               ))}

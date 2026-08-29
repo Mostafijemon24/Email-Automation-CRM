@@ -893,7 +893,7 @@ export async function updateLead(
 }
 
 export async function archiveLead(user: SessionUser, leadId: string) {
-  requirePermission(user, "leads.delete");
+  if (!can(user, "leads.delete") && !can(user, "leads.edit")) throw errors.forbidden();
   const lead = await getAccessibleLead(user, leadId);
   await prisma.$transaction(async (tx) => {
     await tx.lead.update({

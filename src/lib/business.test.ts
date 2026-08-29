@@ -71,6 +71,7 @@ describe("RBAC map", () => {
     expect(ROLE_PERMISSION_MAP.staff.includes("reports.staff_performance")).toBe(false);
     expect(ROLE_PERMISSION_MAP.staff.includes("audit.view")).toBe(false);
     expect(ROLE_PERMISSION_MAP.staff.includes("leads.create")).toBe(true);
+    expect(ROLE_PERMISSION_MAP.staff.includes("leads.delete")).toBe(true);
     expect(ROLE_PERMISSION_MAP.staff.includes("leads.convert")).toBe(true);
     expect(ROLE_PERMISSION_MAP.staff.includes("followups.edit")).toBe(true);
   });
