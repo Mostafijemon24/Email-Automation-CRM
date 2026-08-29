@@ -1,27 +1,28 @@
 # Cadence — Live deploy guide
 
 সাইট: **https://email.avonixai.com**  
-সার্ভার পাথ: `/var/www/cadence`  
-PM2: `cadence` · পোর্ট: `127.0.0.1:3021`  
-GitHub: `Mostafijemon24/Email-Automation-CRM` (`main`)
+সার্ভার: `/var/www/cadence`  
+PM2: `cadence` · `127.0.0.1:3021`  
+GitHub: https://github.com/Mostafijemon24/Email-Automation-CRM (`main`)
 
-কখনো চালাবেন না: `prisma migrate deploy` · `prisma migrate reset` · `npm run db:seed`
+**কখনো চালাবেন না:** `prisma migrate deploy` · `prisma migrate reset` · `npm run db:seed`  
+এগুলো ডেমো/Northwind ডেটা লোড করে বা ডেটাবেস মুছে ফেলে।
 
-স্টেজিং আর নেই। `staging-email.avonixai.com` লাইভে 301 করে। অন্য অ্যাপ (`avonix-ai-web`, `events-os`, ইত্যাদি) স্পর্শ করবেন না।
+`DEMO_MODE` সবসময় `false`। ডেমো ইউজার, ডেমো লিড, বা `seed.avonix` নেই।
+
+স্টেজিং আর নেই। `staging-email.avonixai.com` লাইভে 301। অন্য অ্যাপ (`avonix-ai-web`, `events-os`, ইত্যাদি) স্পর্শ করবেন না।
 
 ---
 
-## প্রতিবার কোড আপডেট (নিরাপদ)
+## ১) প্রতিবার কোড আপডেট
 
-ল্যাপটপে:
+ল্যাপটপে (ইতিমধ্যে `main`-এ পুশ করা থাকলে সার্ভার থেকে শুরু):
 
 ```bash
-git add -A
-git commit -m "Your message"
 git push origin main
 ```
 
-সার্ভারে SSH করে:
+সার্ভারে SSH:
 
 ```bash
 cd /var/www/cadence
@@ -32,7 +33,7 @@ git reset --hard origin/main
 bash deploy/deploy.sh
 ```
 
-চেক:
+চেক (টোকেন/পাসওয়ার্ড প্রিন্ট করবেন না):
 
 ```bash
 curl -fsS http://127.0.0.1:3021/api/health
@@ -40,11 +41,11 @@ curl -fsS https://email.avonixai.com/api/health
 pm2 describe cadence | head
 ```
 
-`.env` কপি/প্রিন্ট করবেন না। টোকেন চ্যাটে পেস্ট করবেন না।
+`.env` কপি বা চ্যাটে পেস্ট করবেন না।
 
 ---
 
-## `.env` কী থাকতে হবে (মান দেখাবেন না)
+## ২) `.env` কী থাকতে হবে (মান দেখাবেন না)
 
 | Key | নোট |
 |---|---|
@@ -54,30 +55,30 @@ pm2 describe cadence | head
 | `DEMO_MODE` | `false` |
 | `AUTH_SECRET` | session |
 | `CRON_SECRET` | overdue job |
-| `SETUP_SECRET` | শুধু প্রথম Owner তৈরি |
-| `EMAIL_FROM` | কোট দিন যদি স্পেস/`<>` থাকে |
-| `POSTMARK_SERVER_TOKEN` | HTTP API (SMTP_PASS-এর একই টোকেনও চলে) |
+| `SETUP_SECRET` | শুধু প্রথম Owner |
+| `EMAIL_FROM` | স্পেস/`<>` থাকলে কোট |
+| `POSTMARK_SERVER_TOKEN` | HTTP API |
 
-স্পেস বা `<>` থাকলে কোট: `EMAIL_FROM="Cadence <noreply@…>"`
+স্পেস বা `<>` থাকলে: `EMAIL_FROM="Cadence <noreply@…>"`
 
-ডেটাবেস নাম দেখতে (পাসওয়ার্ড ছাড়া):
+`DEMO_MODE=true` সেট করবেন না।
+
+ডেটাবেস হোস্ট দেখতে (পাসওয়ার্ড ছাড়া):
 
 ```bash
 grep '^DATABASE_URL=' /var/www/cadence/.env | sed 's/.*@/DATABASE_URL=[REDACTED]@/'
+grep '^DEMO_MODE=' /var/www/cadence/.env
 ```
 
 ---
 
-## খালি ডেটাবেস (শুধু যখন সব মুছতে চান)
+## ৩) খালি ডেটাবেস (শুধু যখন সব মুছতে চান)
 
-এতে সব লিড/ইউজার চলে যায়। নিশ্চিত না হলে স্কিপ করুন।
+এতে সব লিড ও ইউজার চলে যায়। নিশ্চিত না হলে স্কিপ।
 
 ```bash
 cd /var/www/cadence
 set -a && . ./.env && set +a
-
-# সুপারইউজার দিয়ে খালি DB (উদাহরণ)
-# DROP SCHEMA public CASCADE; CREATE SCHEMA public; ALTER SCHEMA public OWNER TO <dbuser>;
 
 CONFIRM=APPLY_EMPTY_POSTGRES bash deploy/apply-postgres-baseline.sh
 psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f prisma/postgres/0002_auth_import_setup.sql
@@ -85,7 +86,9 @@ npx prisma generate --schema prisma/schema.postgresql.prisma
 npm run db:seed:production
 ```
 
-প্রথম Owner (`SETUP_SECRET` হেডার, ইউজার ০ হলেই কাজ করে):
+`db:seed:production` শুধু org ডিফল্ট (ক্যাটাগরি/স্ট্যাটাস)। ইউজার বা লিড তৈরি করে না।
+
+প্রথম Owner (`SETUP_SECRET`, ইউজার ০ হলেই কাজ করে)। পাসওয়ার্ড চ্যাটে লিখবেন না — সার্ভারে নিজে রান করুন:
 
 ```bash
 curl -sS -X POST http://127.0.0.1:3021/api/setup \
@@ -94,14 +97,14 @@ curl -sS -X POST http://127.0.0.1:3021/api/setup \
   -d '{"name":"Your Name","email":"you@domain.com","password":"YOUR_PASSWORD","organizationName":"Avonix AI","signIn":false}'
 ```
 
+অথবা সাইটে **Create an account** (`/register`) + ইমেইল OTP।
+
 ---
 
-## Apache
+## ৪) Apache
 
 `email.avonixai.com` → `http://127.0.0.1:3021/`  
 `staging-email.avonixai.com` → `Redirect permanent / https://email.avonixai.com/`
-
-কনফ বদলালে:
 
 ```bash
 /usr/local/cpanel/scripts/rebuildhttpdconf
@@ -110,9 +113,9 @@ systemctl reload httpd
 
 ---
 
-## Overdue cron
+## ৫) Overdue cron
 
-প্রতি ১৫ মিনিট (`CRON_SECRET` crontab-এ, URL-এ নয়):
+প্রতি ১৫ মিনিট (`CRON_SECRET` হেডারে, URL-এ নয়):
 
 ```
 */15 * * * * curl -fsS -X POST -H "x-cron-secret: YOUR_CRON_SECRET" https://email.avonixai.com/api/jobs/overdue >/dev/null 2>&1
@@ -125,10 +128,10 @@ systemctl reload httpd
 | লক্ষণ | কী করবেন |
 |---|---|
 | GitHub `Repository not found` | `core.sshCommand` = `/root/.ssh/cadence_github_deploy` |
-| `prisma generate` sqlite | পরে: `npx prisma generate --schema prisma/schema.postgresql.prisma` |
-| `.env source` ফেল | `EMAIL_FROM` / `SETUP_ORG_NAME` কোট করুন |
+| `prisma generate` sqlite | `npx prisma generate --schema prisma/schema.postgresql.prisma` |
+| `.env source` ফেল | `EMAIL_FROM` কোট করুন |
 | পোর্ট ৩০২১ ডাউন | `pm2 logs cadence --lines 80` |
-| ইমেইল যায় না | `POSTMARK_SERVER_TOKEN` আছে কি, `EMAIL_FROM` ভেরিফায়েড কি |
+| ইমেইল যায় না | `POSTMARK_SERVER_TOKEN` ও ভেরিফায়েড `EMAIL_FROM` |
 
 লগইন: https://email.avonixai.com  
-প্রথমবার: Setup Center → ক্যাটাগরি / ওয়েবসাইট / টিম।
+প্রথমবার: Setup Center → বিজনেস, টিম, ক্যাটাগরি, সোর্স, রুলস, ওয়েবসাইট।

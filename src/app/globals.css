@@ -118,4 +118,5 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
   .cd-header-title { min-width: 0 !important; }
   .cd-login-form { max-width: 100% !important; }
   .cd-login-panel { padding: 16px !important; }
+  .cd-setup-grid { grid-template-columns: 1fr !important; }
 }

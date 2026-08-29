@@ -2,14 +2,15 @@
 
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, ApiError, EMAP, fmtDate, fmtDateTime, initials, money, rel, statusBg } from "@/lib/client";
+import { ImportWizard, SetupCenter, setupIncompleteCount } from "./SetupCenter";
 
 type Screen = "login" | "dashboard" | "leads" | "lead" | "queue" | "perf" | "reports" | "config" | "websites" | "roles" | "audit" | "setup" | "import";
 type Modal = "followup" | "convert" | "assign" | "close" | "newlead" | "appointment" | "dup" | "edit" | "config" | "invite" | "bulk" | null;
 
 type Staff = { id: string; name: string; email: string; role: string; roleKey: string; color: string; status: string; leads: number };
-type Cat = { id: string; name: string; color: string; websiteName?: string | null; active: boolean; count?: number };
+type Cat = { id: string; name: string; color: string; websiteName?: string | null; active: boolean; count?: number; defaultAssigneeId?: string | null };
 type Status = { id: string; key: string; name: string; color: string; icon: string; isTerminal: boolean };
-type Source = { id: string; name: string };
+type Source = { id: string; name: string; type?: string; description?: string; active?: boolean; count?: number };
 type LeadRow = {
   id: string; publicId: string; name: string; email: string | null; phone: string | null;
   priority: string; overdue: boolean; dueToday: boolean; followUpCount: number;
@@ -32,8 +33,11 @@ type LeadDetail = LeadRow & {
 };
 type Bootstrap = {
   me: { id: string; name: string; email: string; roleKey: string; roleName: string; color: string; orgName: string; permissions: string[]; demoMode?: boolean };
-  org: { name: string; maxFollowUps: number; timezone?: string; followUpClosePolicy?: string; setupCompletedAt?: string | null };
+  org: { name: string; businessType?: string; maxFollowUps: number; timezone?: string; currency?: string; followUpClosePolicy?: string; setupCompletedAt?: string | null };
   categories: Cat[]; sources: Source[]; statuses: Status[]; staff: Staff[];
+  assignmentRules?: { id: string; categoryId: string; sourceId: string | null; staffId: string }[];
+  websites?: { id: string; name: string; domain: string; status: string }[];
+  testLeadDone?: boolean;
   contactMethods: { id: string; name: string; icon: string; active?: boolean }[];
   followUpResults: { name: string }[]; closeReasons: { name: string }[];
   customFields?: { id: string; name: string; key: string; fieldType: string; options: string[]; required: boolean }[];
@@ -163,10 +167,6 @@ export default function CadenceApp() {
   useEffect(() => {
     api<{ demoMode: boolean }>("/api/auth/config").then((r) => {
       setDemoMode(r.demoMode);
-      if (r.demoMode) {
-        setEmail("alex@northwind.co");
-        setPassword("demopassword");
-      }
     }).catch(() => {});
     if (typeof window !== "undefined" && window.location.pathname.startsWith("/register")) {
       setAuthView("register");
@@ -179,7 +179,7 @@ export default function CadenceApp() {
         await api("/api/auth/me");
         const b = await loadBoot();
         const incomplete = !b.org.setupCompletedAt && (b.me.roleKey === "owner" || b.me.permissions?.includes("settings.manage"));
-        setScreen(incomplete ? "setup" : "dashboard");
+        setScreen(incomplete && !b.demoMode ? "setup" : "dashboard");
         await Promise.all([loadDash(), loadNotifs()]);
         void b;
       } catch {
@@ -198,7 +198,7 @@ export default function CadenceApp() {
     if (screen === "reports") api<Dash>("/api/reports").then(setReports).catch(() => setError("Forbidden"));
   }, [screen]);
   useEffect(() => {
-    if (screen === "roles") api<{ roles: { id: string; name: string; key: string }[]; matrix: { group: string; perms: { key: string; cells: boolean[] }[] }[] }>("/api/roles").then(setRoleMatrix).catch(() => setError("Forbidden"));
+    if (screen === "roles" || screen === "setup") api<{ roles: { id: string; name: string; key: string }[]; matrix: { group: string; perms: { key: string; cells: boolean[] }[] }[] }>("/api/roles").then(setRoleMatrix).catch(() => setError("Forbidden"));
   }, [screen]);
 
   useEffect(() => {
@@ -319,8 +319,7 @@ export default function CadenceApp() {
   ];
   const mgmt = [
     ...(has("reports.staff_performance") ? [mk("perf", "Staff Performance", "ph-trophy")] : []),
-    ...(has("settings.roles") || has("staff.manage") ? [mk("roles", "Roles & Permissions", "ph-shield-check")] : []),
-    ...(has("settings.manage") ? [mk("setup", "Setup Center", "ph-flag-checkered"), mk("websites", "Website forms", "ph-globe"), mk("import", "Import leads", "ph-upload-simple"), mk("config", "Configuration", "ph-sliders")] : []),
+    ...(has("settings.manage") ? [mk("setup", "Setup Center", "ph-sliders", boot ? setupIncompleteCount(boot) || "" : "")] : []),
     ...(has("audit.view") ? [mk("audit", "Audit Log", "ph-scroll")] : []),
   ];
   const navSections = mgmt.length ? [{ title: "Workspace", items: workItems }, { title: "Management", items: mgmt }] : [{ title: "Workspace", items: workItems }];
@@ -329,7 +328,7 @@ export default function CadenceApp() {
     leads: ["Leads", "Manage and act on your pipeline"], lead: ["Lead detail", ""],
     queue: ["Follow-Up Queue", "Your daily action list"], perf: ["Staff Performance", "People metrics across the team"],
     reports: ["Reports", "Business analytics"], websites: ["Website forms", "Choose which site and form send leads here"],
-    setup: ["Setup Center", "Get Cadence ready for your business"],
+    setup: ["Setup Center", "Configure Cadence — no code required"],
     import: ["Import leads", "Upload a spreadsheet of existing contacts"],
     config: ["Configuration", "Categories, statuses & rules"],
     roles: ["Roles & Permissions", "Access control"], audit: ["Audit Log", "Immutable activity history"],
@@ -372,7 +371,7 @@ export default function CadenceApp() {
             <div className="cd-login-form" style={{ width: "100%", maxWidth: 340 }}>
               <div style={{ fontSize: 22, fontWeight: 700, letterSpacing: "-.01em" }}>{authView === "register" ? "Create your workspace" : authView === "otp" ? "Check your email" : "Sign in"}</div>
               <div style={{ color: "var(--fg-2)", marginTop: 4, marginBottom: 26 }}>
-                {authView === "register" ? "Set up Cadence for your business. We will email a verification code." : authView === "otp" ? `Enter the 6-digit code sent to ${email || "your email"}.` : showDemo ? "Welcome back. Pick a workspace role to explore." : "Sign in with your work email."}
+                {authView === "register" ? "Start a new organization. You'll be the Owner." : authView === "otp" ? `We sent a 6-digit code to ${email || "your email"}. Enter it below to activate your account.` : showDemo ? "Welcome back. Pick a workspace role to explore." : "Sign in with your work email."}
               </div>
               {authView === "otp" ? (
                 <>
@@ -395,7 +394,7 @@ export default function CadenceApp() {
                       <input value={regLast} onChange={(e) => { setRegLast(e.target.value); setRegName(`${regFirst} ${e.target.value}`.trim()); }} autoComplete="family-name" style={{ width: "100%", margin: "6px 0 12px", padding: "11px 12px", border: "1px solid var(--border-2)", borderRadius: 9, background: "var(--surface)", color: "var(--fg)", fontSize: 13, fontFamily: "inherit", boxSizing: "border-box" }} />
                     </div>
                   </div>
-                  <label style={{ fontSize: 12, fontWeight: 600, color: "var(--fg-2)" }}>Business name</label>
+                  <label style={{ fontSize: 12, fontWeight: 600, color: "var(--fg-2)" }}>Organization name</label>
                   <input value={regOrg} onChange={(e) => setRegOrg(e.target.value)} autoComplete="organization" style={{ width: "100%", margin: "6px 0 12px", padding: "11px 12px", border: "1px solid var(--border-2)", borderRadius: 9, background: "var(--surface)", color: "var(--fg)", fontSize: 13, fontFamily: "inherit", boxSizing: "border-box" }} />
                   <label style={{ fontSize: 12, fontWeight: 600, color: "var(--fg-2)" }}>Email</label>
                   <input type="email" value={email} onChange={(e) => setEmail(e.target.value)} autoComplete="email" style={{ width: "100%", margin: "6px 0 12px", padding: "11px 12px", border: "1px solid var(--border-2)", borderRadius: 9, background: "var(--surface)", color: "var(--fg)", fontSize: 13, fontFamily: "inherit", boxSizing: "border-box" }} />
@@ -412,11 +411,11 @@ export default function CadenceApp() {
                   </div>
                   <label style={{ display: "flex", alignItems: "flex-start", gap: 8, fontSize: 12, color: "var(--fg-2)", marginBottom: 14 }}>
                     <input type="checkbox" checked={acceptTerms} onChange={(e) => setAcceptTerms(e.target.checked)} style={{ marginTop: 2 }} />
-                    I accept that Cadence will store my business data and send service emails for this workspace.
+                    I agree to the Terms of Service and Privacy Policy.
                   </label>
                   {loginErr && <div style={{ color: "var(--st-overdue)", fontSize: 12, marginBottom: 10 }}>{loginErr}</div>}
-                  <button disabled={busy} onClick={() => void submitRegister()} className="cd-primary" style={{ width: "100%", padding: 12, border: "none", borderRadius: 9, background: "var(--primary)", color: "var(--primary-fg)", fontWeight: 600, fontSize: 13, cursor: "pointer", fontFamily: "inherit" }}>Create account</button>
-                  <button type="button" onClick={() => { setAuthView("login"); setLoginErr(null); }} style={{ width: "100%", marginTop: 10, padding: 8, border: "none", background: "none", color: "var(--primary)", fontSize: 12, cursor: "pointer", fontFamily: "inherit", fontWeight: 600 }}>Already have an account? Sign in</button>
+                  <button disabled={busy} onClick={() => void submitRegister()} className="cd-primary" style={{ width: "100%", padding: 12, border: "none", borderRadius: 9, background: "var(--primary)", color: "var(--primary-fg)", fontWeight: 600, fontSize: 13, cursor: "pointer", fontFamily: "inherit" }}>Create Account</button>
+                  <div style={{ textAlign: "center", marginTop: 16, fontSize: 12, color: "var(--fg-3)" }}>Already have an account? <button type="button" onClick={() => { setAuthView("login"); setLoginErr(null); }} style={{ border: "none", background: "none", color: "var(--primary)", fontWeight: 600, fontSize: 12, cursor: "pointer", fontFamily: "inherit", padding: 0 }}>Sign in</button></div>
                 </>
               ) : (
                 <>
@@ -431,9 +430,9 @@ export default function CadenceApp() {
                 <input type={showPassword ? "text" : "password"} value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="current-password" style={{ width: "100%", padding: "11px 40px 11px 36px", border: "1px solid var(--border-2)", borderRadius: 9, background: "var(--surface)", color: "var(--fg)", fontSize: 13, fontFamily: "inherit" }} />
                 <button type="button" onClick={() => setShowPassword((v) => !v)} aria-label={showPassword ? "Hide password" : "Show password"} style={{ position: "absolute", right: 8, top: "50%", transform: "translateY(-50%)", border: "none", background: "none", color: "var(--fg-3)", cursor: "pointer" }}><i className={showPassword ? "ph ph-eye-slash" : "ph ph-eye"} /></button>
               </div>
-              <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 16, fontSize: 12 }}>
-                <label style={{ display: "flex", alignItems: "center", gap: 6, color: "var(--fg-2)" }}><input type="checkbox" checked={remember} onChange={(e) => setRemember(e.target.checked)} /> Remember me</label>
-                <a href="/forgot-password" style={{ color: "var(--primary)", textDecoration: "none", fontWeight: 600 }}>Forgot password</a>
+              <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 18, fontSize: 12 }}>
+                <label style={{ display: "flex", alignItems: "center", gap: 7, color: "var(--fg-2)", cursor: "pointer", userSelect: "none" }}><input type="checkbox" checked={remember} onChange={(e) => setRemember(e.target.checked)} style={{ cursor: "pointer", accentColor: "var(--primary)", width: 15, height: 15 }} /> Remember me</label>
+                <a href="/forgot-password" style={{ color: "var(--primary)", textDecoration: "none", fontWeight: 500 }}>Forgot password?</a>
               </div>
               {needOrg && (
                 <>
@@ -446,7 +445,6 @@ export default function CadenceApp() {
               )}
               {loginErr && <div style={{ color: "var(--st-overdue)", fontSize: 12, marginBottom: 10 }}>{loginErr}</div>}
               <button disabled={busy} onClick={() => loginAs(email, password)} className="cd-primary" style={{ width: "100%", padding: 12, border: "none", borderRadius: 9, background: "var(--primary)", color: "var(--primary-fg)", fontWeight: 600, fontSize: 13, cursor: "pointer", fontFamily: "inherit" }}>Sign in</button>
-              {!showDemo && <button type="button" onClick={() => { setAuthView("register"); setLoginErr(null); }} style={{ width: "100%", marginTop: 10, padding: 8, border: "none", background: "none", color: "var(--primary)", fontSize: 12, cursor: "pointer", fontFamily: "inherit", fontWeight: 600 }}>Create a workspace</button>}
               {showDemo && (
                 <>
               <div style={{ display: "flex", alignItems: "center", gap: 10, margin: "20px 0", color: "var(--fg-3)", fontSize: 12 }}><div style={{ flex: 1, height: 1, background: "var(--border)" }} />or continue as<div style={{ flex: 1, height: 1, background: "var(--border)" }} /></div>
@@ -461,6 +459,7 @@ export default function CadenceApp() {
               </div>
                 </>
               )}
+              <div style={{ textAlign: "center", marginTop: 20, fontSize: 12, color: "var(--fg-3)" }}>New to Cadence? <button type="button" onClick={() => { setAuthView("register"); setLoginErr(null); }} style={{ border: "none", background: "none", color: "var(--primary)", fontWeight: 600, fontSize: 12, cursor: "pointer", fontFamily: "inherit", padding: 0 }}>Create an account</button></div>
                 </>
               )}
             </div>
@@ -493,7 +492,7 @@ export default function CadenceApp() {
                   <button key={it.key} onClick={() => { setNavOpen(false); go(it.key); }} className={`cd-nav${it.active ? " is-active" : ""}`} style={{ display: "flex", alignItems: "center", gap: 11, width: "100%", padding: "8px 10px", marginBottom: 1, border: "none", borderRadius: 8, cursor: "pointer", fontFamily: "inherit", fontSize: 13, textAlign: "left", background: it.active ? "var(--primary-soft)" : "transparent", color: it.active ? "var(--primary)" : "var(--fg-2)", fontWeight: it.active ? 600 : 500 }}>
                     <i className={it.icon} style={{ fontSize: 17, width: 18, flexShrink: 0 }} />
                     <span style={{ flex: 1, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{it.label}</span>
-                    {it.badge ? <span style={{ fontSize: 10, fontWeight: 600, padding: "1px 6px", borderRadius: 20, background: "color-mix(in oklab,var(--st-overdue) 15%,transparent)", color: "var(--st-overdue)", fontFamily: MONO }}>{it.badge}</span> : null}
+                    {it.badge ? <span style={{ fontSize: 10, fontWeight: 600, padding: "1px 6px", borderRadius: 20, background: it.key === "setup" ? "color-mix(in oklab,var(--st-followup) 18%,transparent)" : "color-mix(in oklab,var(--st-overdue) 15%,transparent)", color: it.key === "setup" ? "var(--st-followup)" : "var(--st-overdue)", fontFamily: MONO }}>{it.badge}</span> : null}
                   </button>
                 ))}
               </div>
@@ -613,8 +612,19 @@ export default function CadenceApp() {
             {screen === "perf" && dash && <PerfView staff={dash.staff} />}
             {screen === "reports" && (reports || dash) && <ReportsView dash={reports || dash!} />}
             {screen === "websites" && has("settings.manage") && <WebsitesView onToast={showToast} />}
-            {screen === "setup" && has("settings.manage") && <SetupView boot={boot} onToast={showToast} onDone={() => { void loadBoot(); go("dashboard"); }} onGo={go} />}
-            {screen === "import" && has("leads.create") && <ImportView onToast={showToast} />}
+            {screen === "setup" && has("settings.manage") && boot && (
+              <SetupCenter
+                boot={boot}
+                roles={roleMatrix}
+                onToast={showToast}
+                onReload={loadBoot}
+                onInvite={() => openModal("invite")}
+                onToggleStaff={async (id, action) => { await api("/api/staff", { method: "PATCH", body: JSON.stringify({ staffId: id, action, strategy: "manager" }) }); await loadBoot(); }}
+                onPerm={async (roleId, permissionKey, enabled) => { setRoleMatrix(await api("/api/roles", { method: "PATCH", body: JSON.stringify({ roleId, permissionKey, enabled }) })); }}
+                onGo={(s) => go(s)}
+              />
+            )}
+            {screen === "import" && has("leads.create") && <ImportWizard boot={boot || undefined} onToast={showToast} onGoLeads={() => go("leads")} />}
             {screen === "config" && boot && <ConfigView boot={boot} onToggle={async (id, active, kind) => { await api("/api/settings", { method: "PUT", body: JSON.stringify({ id, kind: kind || "category", active }) }); await loadBoot(); }} onAdd={() => openModal("config")} onSaveOrg={async (data) => { await api("/api/settings", { method: "PATCH", body: JSON.stringify(data) }); await loadBoot(); showToast("Settings saved"); }} />}
             {screen === "roles" && boot && <RolesView boot={boot} roles={roleMatrix} onInvite={() => openModal("invite")} onToggleStaff={async (id, action) => { await api("/api/staff", { method: "PATCH", body: JSON.stringify({ staffId: id, action, strategy: "manager" }) }); await loadBoot(); }} onToast={showToast} onPerm={async (roleId, permissionKey, enabled) => { setRoleMatrix(await api("/api/roles", { method: "PATCH", body: JSON.stringify({ roleId, permissionKey, enabled }) })); }} />}
             {screen === "audit" && <AuditView items={audit} />}
@@ -1331,194 +1341,6 @@ function ReportsView({ dash }: { dash: Dash }) {
 const thL: React.CSSProperties = { textAlign: "left", fontSize: 10.5, textTransform: "uppercase", color: "var(--fg-3)", paddingBottom: 8 };
 const thR: React.CSSProperties = { textAlign: "right", fontSize: 10.5, textTransform: "uppercase", color: "var(--fg-3)" };
 const tdR: React.CSSProperties = { textAlign: "right", fontFamily: "var(--font-plex-mono), 'IBM Plex Mono', monospace", fontSize: 12 };
-
-function SetupView({ boot, onToast, onDone, onGo }: {
-  boot: Bootstrap | null;
-  onToast: (msg: string, icon?: string, color?: string) => void;
-  onDone: () => void;
-  onGo: (s: Screen) => void;
-}) {
-  const [progress, setProgress] = useState<{ percent: number; steps: { id: string; title: string; explanation: string; done: boolean; optional?: boolean }[]; complete?: boolean; mailConfigured?: boolean } | null>(null);
-  const [err, setErr] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
-  const load = useCallback(async () => {
-    setProgress(await api("/api/setup-center"));
-  }, []);
-  useEffect(() => { load().catch((e) => setErr((e as Error).message)); }, [load]);
-  const goFor = (id: string) => {
-    if (id === "team") onGo("roles");
-    else if (id === "categories" || id === "sources" || id === "assignment" || id === "profile") onGo("config");
-    else if (id === "capture") onGo("websites");
-    else if (id === "import") onGo("import");
-  };
-  return (
-    <div style={{ animation: "fadeIn .3s", maxWidth: 720 }}>
-      {err && <div style={{ marginBottom: 12, color: "var(--st-overdue)", fontSize: 12.5 }}>{err}</div>}
-      <div style={{ ...card, padding: 16, marginBottom: 16 }}>
-        <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
-          <div style={{ flex: 1 }}>
-            <div style={{ fontWeight: 700, fontSize: 15 }}>Welcome{boot?.org.name ? ` to ${boot.org.name}` : ""}</div>
-            <div style={{ fontSize: 12.5, color: "var(--fg-2)", marginTop: 4 }}>Work through these steps at your own pace. Optional items can wait.</div>
-          </div>
-          <div style={{ fontFamily: MONO, fontWeight: 700, fontSize: 22, color: "var(--primary)" }}>{progress?.percent ?? 0}%</div>
-        </div>
-        <div style={{ height: 8, borderRadius: 99, background: "var(--surface-3)", marginTop: 12, overflow: "hidden" }}>
-          <div style={{ height: "100%", width: `${progress?.percent || 0}%`, background: "var(--primary)" }} />
-        </div>
-      </div>
-      {(progress?.steps || []).map((s, i) => (
-        <div key={s.id} style={{ ...card, padding: 16, marginBottom: 10, display: "flex", gap: 12, alignItems: "flex-start" }}>
-          <span style={{ width: 28, height: 28, borderRadius: "50%", display: "grid", placeItems: "center", flexShrink: 0, background: s.done ? "color-mix(in oklab,var(--st-converted) 18%,transparent)" : "var(--surface-2)", color: s.done ? "var(--st-converted)" : "var(--fg-3)", fontWeight: 700, fontSize: 12 }}>{s.done ? "✓" : i + 1}</span>
-          <div style={{ flex: 1, minWidth: 0 }}>
-            <div style={{ fontWeight: 600, fontSize: 13.5 }}>{s.title}{s.optional ? <span style={{ marginLeft: 8, fontSize: 11, fontWeight: 500, color: "var(--fg-3)" }}>Optional</span> : null}</div>
-            <div style={{ fontSize: 12.5, color: "var(--fg-2)", marginTop: 4, lineHeight: 1.5 }}>{s.explanation}</div>
-            {s.id === "email" && !s.done && <div style={{ fontSize: 11.5, color: "var(--st-overdue)", marginTop: 6 }}>Ask your technical contact to set POSTMARK_SERVER_TOKEN or SMTP on the server. You cannot finish email from this screen.</div>}
-            <div style={{ display: "flex", flexWrap: "wrap", gap: 8, marginTop: 10 }}>
-              {["team", "categories", "sources", "assignment", "profile", "capture", "import"].includes(s.id) && (
-                <button type="button" onClick={() => goFor(s.id)} style={chipBtn}>{s.done ? "Review" : "Open"}</button>
-              )}
-              {s.id === "test" && (
-                <button type="button" disabled={busy} onClick={async () => {
-                  setBusy(true);
-                  try {
-                    await api("/api/setup-center", { method: "POST", body: JSON.stringify({ action: "test-lead" }) });
-                    onToast("Test lead created");
-                    await load();
-                  } catch (e) { onToast((e as Error).message, "ph ph-warning", "var(--st-overdue)"); }
-                  finally { setBusy(false); }
-                }} style={chipBtn}>Send test lead</button>
-              )}
-              {s.id === "email" && (
-                <button type="button" disabled={busy} onClick={async () => {
-                  setBusy(true);
-                  try {
-                    await api("/api/settings/email-test", { method: "POST" });
-                    onToast("Test email sent to you");
-                    await load();
-                  } catch (e) { onToast((e as Error).message, "ph ph-warning", "var(--st-overdue)"); }
-                  finally { setBusy(false); }
-                }} style={chipBtn}>Send me a test email</button>
-              )}
-              {s.id === "finish" && (
-                <button type="button" disabled={busy} className="cd-primary" onClick={async () => {
-                  setBusy(true);
-                  try {
-                    const r = await api<{ ok: boolean; blocking?: string[] }>("/api/setup-center", { method: "POST", body: JSON.stringify({ action: "complete" }) });
-                    if (!r.ok) onToast(`Still needed: ${(r.blocking || []).join(", ")}`, "ph ph-warning", "var(--st-overdue)");
-                    else { onToast("Setup complete"); onDone(); }
-                    await load();
-                  } catch (e) { onToast((e as Error).message, "ph ph-warning", "var(--st-overdue)"); }
-                  finally { setBusy(false); }
-                }} style={{ ...chipBtn, background: "var(--primary)", color: "var(--primary-fg)", border: "none" }}>Finish setup</button>
-              )}
-            </div>
-          </div>
-        </div>
-      ))}
-    </div>
-  );
-}
-
-function ImportView({ onToast }: { onToast: (msg: string, icon?: string, color?: string) => void }) {
-  const [csv, setCsv] = useState("");
-  const [filename, setFilename] = useState("leads.csv");
-  const [headers, setHeaders] = useState<string[]>([]);
-  const [mapping, setMapping] = useState<Record<string, string>>({});
-  const [preview, setPreview] = useState<{ rowCount: number; valid: number; errorCount: number; duplicateCount: number; errors: { row: number; message: string }[]; warnings: { row: number; message: string }[] } | null>(null);
-  const [jobs, setJobs] = useState<{ id: string; filename: string; status: string; createdCount: number; skippedCount: number; duplicateCount: number; failedCount: number; createdAt: string; errorReport: string }[]>([]);
-  const [busy, setBusy] = useState(false);
-  const [dupMode, setDupMode] = useState<"skip" | "create">("skip");
-  const loadJobs = useCallback(async () => {
-    const r = await api<{ jobs: typeof jobs }>("/api/leads/import");
-    setJobs(r.jobs);
-  }, []);
-  useEffect(() => { loadJobs().catch(() => {}); }, [loadJobs]);
-  async function analyze() {
-    setBusy(true);
-    try {
-      const r = await api<{ headers: string[]; suggested: Record<string, string>; filename: string }>("/api/leads/import", {
-        method: "POST",
-        body: JSON.stringify({ stage: "analyze", filename, csv }),
-      });
-      setHeaders(r.headers);
-      setMapping(r.suggested);
-      setPreview(null);
-      onToast("File analyzed — map your columns");
-    } catch (e) { onToast((e as Error).message, "ph ph-warning", "var(--st-overdue)"); }
-    finally { setBusy(false); }
-  }
-  async function doPreview() {
-    setBusy(true);
-    try {
-      setPreview(await api("/api/leads/import", { method: "POST", body: JSON.stringify({ stage: "preview", filename, csv, mapping }) }));
-    } catch (e) { onToast((e as Error).message, "ph ph-warning", "var(--st-overdue)"); }
-    finally { setBusy(false); }
-  }
-  async function confirm() {
-    setBusy(true);
-    try {
-      await api("/api/leads/import", { method: "POST", body: JSON.stringify({ stage: "confirm", filename, csv, mapping, duplicateMode: dupMode }) });
-      onToast("Import finished");
-      setPreview(null);
-      await loadJobs();
-    } catch (e) { onToast((e as Error).message, "ph ph-warning", "var(--st-overdue)"); }
-    finally { setBusy(false); }
-  }
-  return (
-    <div style={{ animation: "fadeIn .3s", maxWidth: 760 }}>
-      <div style={{ ...card, padding: 16, marginBottom: 16 }}>
-        <div style={{ fontWeight: 600, fontSize: 13.5, marginBottom: 6 }}>Upload a CSV of existing leads</div>
-        <p style={{ fontSize: 12.5, color: "var(--fg-2)", margin: "0 0 12px", lineHeight: 1.55 }}>Export from Excel or Google Sheets as CSV. Then choose which column is name, email, and phone. Cadence will flag possible duplicates before anything is saved.</p>
-        <input type="file" accept=".csv,text/csv" onChange={async (e) => {
-          const f = e.target.files?.[0];
-          if (!f) return;
-          setFilename(f.name);
-          setCsv(await f.text());
-        }} />
-        <div style={{ marginTop: 12 }}>
-          <button disabled={busy || !csv} onClick={() => void analyze()} className="cd-primary" style={{ padding: "8px 13px", border: "none", borderRadius: 8, background: "var(--primary)", color: "var(--primary-fg)", cursor: "pointer", fontFamily: "inherit", fontSize: 12, fontWeight: 600 }}>Analyze file</button>
-        </div>
-      </div>
-      {headers.length > 0 && (
-        <div style={{ ...card, padding: 16, marginBottom: 16 }}>
-          <div style={{ fontWeight: 600, fontSize: 13.5, marginBottom: 10 }}>Match columns</div>
-          {headers.map((h) => (
-            <div key={h} style={{ display: "flex", alignItems: "center", gap: 10, marginBottom: 8 }}>
-              <div style={{ flex: 1, fontSize: 12.5 }}>{h}</div>
-              <select value={mapping[h] || "skip"} onChange={(e) => setMapping((m) => ({ ...m, [h]: e.target.value }))} style={inp}>
-                {["name", "email", "phone", "category", "source", "message", "status", "assignedStaff", "skip"].map((f) => <option key={f} value={f}>{f === "skip" ? "Ignore" : f}</option>)}
-              </select>
-            </div>
-          ))}
-          <label style={{ ...lbl, display: "block", marginTop: 8 }}>If a row looks like a duplicate</label>
-          <select value={dupMode} onChange={(e) => setDupMode(e.target.value as "skip" | "create")} style={inp}>
-            <option value="skip">Skip it</option>
-            <option value="create">Create a separate lead</option>
-          </select>
-          <div style={{ display: "flex", gap: 8, marginTop: 12 }}>
-            <button disabled={busy} onClick={() => void doPreview()} style={chipBtn}>Preview</button>
-            <button disabled={busy || !preview} onClick={() => void confirm()} className="cd-primary" style={{ ...chipBtn, background: "var(--primary)", color: "var(--primary-fg)", border: "none" }}>Confirm import</button>
-          </div>
-          {preview && (
-            <div style={{ marginTop: 12, fontSize: 12.5, color: "var(--fg-2)" }}>
-              {preview.rowCount} rows · {preview.valid} ready · {preview.duplicateCount} possible duplicates · {preview.errorCount} errors
-              {preview.errors.slice(0, 8).map((er) => <div key={er.row} style={{ color: "var(--st-overdue)", marginTop: 4 }}>Row {er.row}: {er.message}</div>)}
-            </div>
-          )}
-        </div>
-      )}
-      <div style={{ ...card, overflow: "hidden" }}>
-        <div style={{ padding: "14px 16px", borderBottom: "1px solid var(--border)", fontWeight: 600, fontSize: 13.5 }}>Import history</div>
-        {jobs.length === 0 ? <div style={{ padding: 16, color: "var(--fg-3)", fontSize: 13 }}>No imports yet.</div> : jobs.map((j) => (
-          <div key={j.id} style={{ padding: "11px 16px", borderBottom: "1px solid var(--border)", fontSize: 12.5 }}>
-            <div style={{ fontWeight: 600 }}>{j.filename}</div>
-            <div style={{ color: "var(--fg-3)", fontSize: 11.5, marginTop: 2 }}>{j.status} · created {j.createdCount} · skipped {j.skippedCount} · duplicates {j.duplicateCount} · failed {j.failedCount}</div>
-          </div>
-        ))}
-      </div>
-    </div>
-  );
-}
 
 function WebsitesView({ onToast }: { onToast: (msg: string, icon?: string, color?: string) => void }) {
   type Site = {

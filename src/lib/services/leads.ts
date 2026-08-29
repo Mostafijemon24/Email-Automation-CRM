@@ -330,7 +330,7 @@ export async function createLead(
 
   let assignedUserId = input.assignedUserId || null;
   if (!assignedUserId) {
-    assignedUserId = await resolveDefaultAssignee(user.organizationId, input.categoryId);
+    assignedUserId = await resolveDefaultAssignee(user.organizationId, input.categoryId, input.sourceId);
   }
 
   const created = await prisma.$transaction(async (tx) => {

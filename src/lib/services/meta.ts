@@ -3,6 +3,7 @@ import type { SessionUser } from "../auth";
 import { hashPassword, requirePermission, can } from "../auth";
 import { errors } from "../errors";
 import { displayRole, PERMISSIONS, type PermissionKey } from "../permissions";
+import { parseMatchRule } from "./assignment";
 import { isDemoMode, isProduction } from "../config";
 import { writeAudit } from "./activity";
 import { sendStaffInviteMail, mailConfigured } from "../mail";
@@ -60,12 +61,27 @@ export async function bootstrap(user: SessionUser) {
       }),
     ]);
 
-  const catCounts = await prisma.lead.groupBy({
-    by: ["categoryId"],
-    where: { organizationId: user.organizationId, archivedAt: null },
-    _count: true,
-  });
+  const [catCounts, sourceCounts, assignmentRules, testLead] = await Promise.all([
+    prisma.lead.groupBy({
+      by: ["categoryId"],
+      where: { organizationId: user.organizationId, archivedAt: null },
+      _count: true,
+    }),
+    prisma.lead.groupBy({
+      by: ["sourceId"],
+      where: { organizationId: user.organizationId, archivedAt: null },
+      _count: true,
+    }),
+    prisma.assignmentRule.findMany({
+      where: { organizationId: user.organizationId, active: true },
+    }),
+    prisma.lead.findFirst({
+      where: { organizationId: user.organizationId, message: { contains: "Cadence test lead" } },
+      select: { id: true },
+    }),
+  ]);
   const countMap = new Map(catCounts.map((c) => [c.categoryId, c._count]));
+  const sourceCountMap = new Map(sourceCounts.map((c) => [c.sourceId, c._count]));
 
   return {
     me: {
@@ -84,6 +100,7 @@ export async function bootstrap(user: SessionUser) {
     org: {
       id: org.id,
       name: org.name,
+      businessType: org.businessType,
       timezone: org.timezone,
       currency: org.currency,
       maxFollowUps: org.maxFollowUps,
@@ -94,23 +111,14 @@ export async function bootstrap(user: SessionUser) {
       ...c,
       count: countMap.get(c.id) || 0,
     })),
-    sources,
+    sources: sources.map((s) => ({
+      ...s,
+      count: sourceCountMap.get(s.id) || 0,
+    })),
+    assignmentRules: assignmentRules.map(parseMatchRule).filter((r): r is NonNullable<typeof r> => Boolean(r)),
+    testLeadDone: Boolean(testLead),
     statuses,
-    staff: staff
-      .slice()
-      .sort((a, b) => {
-        const order = [
-          "alex@northwind.co",
-          "sarah@northwind.co",
-          "james@northwind.co",
-          "emily@northwind.co",
-          "daniel@northwind.co",
-        ];
-        const ia = order.indexOf(a.email);
-        const ib = order.indexOf(b.email);
-        return (ia === -1 ? 99 : ia) - (ib === -1 ? 99 : ib);
-      })
-      .map((s) => ({
+    staff: staff.map((s) => ({
       id: s.id,
       name: s.name,
       email: s.email,
@@ -160,16 +168,56 @@ export async function toggleCategory(user: SessionUser, id: string, active: bool
   });
 }
 
+export async function toggleSource(user: SessionUser, id: string, active: boolean) {
+  requirePermission(user, "settings.manage");
+  const row = await prisma.leadSource.findFirst({
+    where: { id, organizationId: user.organizationId },
+  });
+  if (!row) throw errors.notFound("Source not found");
+  return prisma.leadSource.update({
+    where: { id },
+    data: { active, archivedAt: active ? null : new Date() },
+  });
+}
+
+export async function removeConfigItem(user: SessionUser, kind: "category" | "source", id: string) {
+  requirePermission(user, "settings.manage");
+  if (kind === "category") {
+    const cat = await prisma.leadCategory.findFirst({ where: { id, organizationId: user.organizationId } });
+    if (!cat) throw errors.notFound("Category not found");
+    const used = await prisma.lead.count({ where: { organizationId: user.organizationId, categoryId: id } });
+    if (used) {
+      await prisma.leadCategory.update({ where: { id }, data: { active: false, archivedAt: new Date() } });
+      return { ok: true, deactivated: true, used };
+    }
+    await prisma.leadCategory.delete({ where: { id } });
+    await writeAudit({ organizationId: user.organizationId, actor: user, action: "category.deleted", entityType: "category", entityId: id, target: cat.name });
+    return { ok: true, deleted: true };
+  }
+  const src = await prisma.leadSource.findFirst({ where: { id, organizationId: user.organizationId } });
+  if (!src) throw errors.notFound("Source not found");
+  const used = await prisma.lead.count({ where: { organizationId: user.organizationId, sourceId: id } });
+  if (used) {
+    await prisma.leadSource.update({ where: { id }, data: { active: false, archivedAt: new Date() } });
+    return { ok: true, deactivated: true, used };
+  }
+  await prisma.leadSource.delete({ where: { id } });
+  await writeAudit({ organizationId: user.organizationId, actor: user, action: "source.deleted", entityType: "source", entityId: id, target: src.name });
+  return { ok: true, deleted: true };
+}
+
 export async function updateOrg(
   user: SessionUser,
-  data: { name?: string; timezone?: string; maxFollowUps?: number; followUpClosePolicy?: string },
+  data: { name?: string; businessType?: string; timezone?: string; currency?: string; maxFollowUps?: number; followUpClosePolicy?: string },
 ) {
   requirePermission(user, "settings.manage");
   const org = await prisma.organization.update({
     where: { id: user.organizationId },
     data: {
       name: data.name,
+      businessType: data.businessType,
       timezone: data.timezone,
+      currency: data.currency,
       maxFollowUps: data.maxFollowUps,
       followUpClosePolicy: data.followUpClosePolicy,
     },

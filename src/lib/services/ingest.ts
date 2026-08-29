@@ -112,7 +112,7 @@ export async function ingestLead(
     ? website.forms.find((f) => f.name === body.form) || website.forms[0]
     : website.forms[0];
 
-  const assignedUserId = await resolveDefaultAssignee(website.organizationId, category?.id || null);
+  const assignedUserId = await resolveDefaultAssignee(website.organizationId, category?.id || null, source?.id || null);
 
   const lead = await prisma.$transaction(async (tx) => {
     const publicId = await nextPublicId(website.organizationId, tx);
