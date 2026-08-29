@@ -582,7 +582,7 @@ export default function CadenceApp() {
             </div>
           </header>
 
-          <main className="cd-scroll" style={{ flex: 1, overflowY: "auto", padding: "22px 24px 60px" }}>
+          <main className="cd-scroll" style={{ flex: 1, overflowY: "auto", padding: "22px 24px 60px", overflowAnchor: "none" }}>
             {error && <div style={{ marginBottom: 12, padding: "10px 14px", borderRadius: 10, background: "color-mix(in oklab,var(--st-overdue) 12%,transparent)", color: "var(--st-overdue)", fontSize: 12.5 }}>{error}</div>}
 
             {screen === "dashboard" && isManager && dash && <OwnerDash dash={dash} onOpen={openLead} onPerf={() => go("perf")} />}

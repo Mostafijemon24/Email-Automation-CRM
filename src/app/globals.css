@@ -109,6 +109,7 @@ input::-webkit-strong-password-auto-fill-button {
   justify-content: space-between;
 }
 
+.cd-setup-grid { overflow-anchor: none; }
 .cd-nav:hover:not(.is-active) { background: var(--surface-2) !important; }
 .cd-row:hover { background: var(--surface-2) !important; }
 .cd-iconbtn:hover { color: var(--fg) !important; }
