@@ -2,7 +2,7 @@
 
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, ApiError, EMAP, fmtDate, fmtDateTime, initials, money, rel, statusBg } from "@/lib/client";
-import { ImportWizard, SetupCenter, setupIncompleteCount } from "./SetupCenter";
+import { ImportWizard, SetupCenter, setupIncompleteCount, type SetupTab } from "./SetupCenter";
 
 type Screen = "login" | "dashboard" | "leads" | "lead" | "queue" | "perf" | "reports" | "config" | "websites" | "roles" | "audit" | "setup" | "import";
 type Modal = "followup" | "convert" | "assign" | "close" | "newlead" | "appointment" | "dup" | "edit" | "config" | "invite" | "bulk" | null;
@@ -118,6 +118,7 @@ export default function CadenceApp() {
   const [confirmPassword, setConfirmPassword] = useState("");
   const [acceptTerms, setAcceptTerms] = useState(false);
   const [otpCode, setOtpCode] = useState("");
+  const [setupTab, setSetupTab] = useState<SetupTab | undefined>();
   const [demoMode, setDemoMode] = useState(false);
   const [roleMatrix, setRoleMatrix] = useState<{ roles: { id: string; name: string; key: string }[]; matrix: { group: string; perms: { key: string; cells: boolean[] }[] }[] } | null>(null);
   const [reports, setReports] = useState<Dash | null>(null);
@@ -179,7 +180,16 @@ export default function CadenceApp() {
         await api("/api/auth/me");
         const b = await loadBoot();
         const incomplete = !b.org.setupCompletedAt && (b.me.roleKey === "owner" || b.me.permissions?.includes("settings.manage"));
-        setScreen(incomplete && !b.demoMode ? "setup" : "dashboard");
+        const sp = new URLSearchParams(window.location.search);
+        if (sp.get("setup") === "sources") {
+          setSetupTab("sources");
+          setScreen("setup");
+          if (sp.get("oauth") === "connected") showToast("Source connected");
+          else if (sp.get("oauth") === "error") showToast(sp.get("reason") || "Could not connect", "ph ph-warning", "var(--st-overdue)");
+          window.history.replaceState({}, "", window.location.pathname);
+        } else {
+          setScreen(incomplete && !b.demoMode ? "setup" : "dashboard");
+        }
         await Promise.all([loadDash(), loadNotifs()]);
         void b;
       } catch {
@@ -306,7 +316,7 @@ export default function CadenceApp() {
   }
 
   const overdueCount = dash?.counts.overdue || 0;
-  const go = (s: Screen) => { setScreen(s); setNotifOpen(false); setError(null); };
+  const go = (s: Screen) => { if (s === "setup") setSetupTab(undefined); setScreen(s); setNotifOpen(false); setError(null); };
   const mk = (key: Screen, label: string, icon: string, badge?: number | string) => {
     const active = screen === key || (key === "leads" && screen === "lead");
     return { key, label, icon: "ph " + icon, badge: badge || "", active };
@@ -630,6 +640,7 @@ export default function CadenceApp() {
                 onToggleStaff={async (id, action) => { await api("/api/staff", { method: "PATCH", body: JSON.stringify({ staffId: id, action, strategy: "manager" }) }); await loadBoot(); }}
                 onPerm={async (roleId, permissionKey, enabled) => { setRoleMatrix(await api("/api/roles", { method: "PATCH", body: JSON.stringify({ roleId, permissionKey, enabled }) })); }}
                 onGo={(s) => go(s)}
+                initialTab={setupTab}
               />
             )}
             {screen === "import" && has("leads.create") && <ImportWizard boot={boot || undefined} onToast={showToast} onGoLeads={() => go("leads")} />}

@@ -37,6 +37,11 @@ case "$url" in
     ;;
 esac
 
+if command -v psql >/dev/null 2>&1 && [ -n "$url" ]; then
+  echo "Applying additive oauth_connections SQL if needed"
+  psql "$url" -v ON_ERROR_STOP=1 -f prisma/postgres/0003_oauth_connections.sql
+fi
+
 if command -v pm2 >/dev/null 2>&1; then
   if pm2 describe cadence >/dev/null 2>&1; then
     pm2 restart cadence --update-env

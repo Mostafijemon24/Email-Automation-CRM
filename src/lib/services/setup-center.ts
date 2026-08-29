@@ -5,6 +5,8 @@ import { writeAudit } from "./activity";
 import { createLead } from "./leads";
 import { encodeMatchRule, parseMatchRule } from "./assignment";
 import { errors } from "../errors";
+import { createWebsite, parseFormConfig } from "./websites";
+import { appUrl } from "../config";
 
 export type SetupStep = {
   id: string;
@@ -214,4 +216,56 @@ export async function deleteAssignmentRule(user: SessionUser, id: string) {
     target: row.name,
   });
   return { ok: true };
+}
+
+const READY_TYPES = new Set(["import", "manual", "referral", "organic"]);
+
+export async function connectSource(user: SessionUser, sourceId: string, domain?: string) {
+  requirePermission(user, "settings.manage");
+  const source = await prisma.leadSource.findFirst({
+    where: { id: sourceId, organizationId: user.organizationId },
+  });
+  if (!source) throw errors.notFound("Source not found");
+  await prisma.leadSource.update({ where: { id: source.id }, data: { active: true, archivedAt: null } });
+  const type = (source.type || "").toLowerCase();
+  const name = source.name.toLowerCase();
+  const ready =
+    READY_TYPES.has(type) ||
+    name.includes("csv") ||
+    name.includes("manual") ||
+    name.includes("referral") ||
+    name.includes("organic");
+  if (ready) {
+    return { mode: "ready" as const, source: { id: source.id, name: source.name, type: source.type } };
+  }
+  const websites = await prisma.website.findMany({
+    where: { organizationId: user.organizationId },
+    include: { forms: { orderBy: { createdAt: "asc" } }, _count: { select: { leads: true } } },
+  });
+  const existing = websites.find((w) => parseFormConfig(w.forms[0]?.configuration).sourceId === source.id);
+  const url = `${appUrl()}/api/ingest/leads`;
+  if (existing) {
+    return {
+      mode: "ingest" as const,
+      created: false,
+      ingestUrl: url,
+      websiteId: existing.id,
+      websiteName: existing.name,
+      apiKey: null as string | null,
+    };
+  }
+  const created = await createWebsite(user, {
+    name: source.name,
+    domain: domain || "*",
+    formName: source.name,
+    sourceId: source.id,
+  });
+  return {
+    mode: "ingest" as const,
+    created: true,
+    ingestUrl: created.ingestUrl,
+    websiteId: created.id,
+    websiteName: created.name,
+    apiKey: created.apiKey,
+  };
 }

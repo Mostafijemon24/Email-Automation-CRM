@@ -58,6 +58,25 @@ pm2 describe cadence | head
 | `SETUP_SECRET` | শুধু প্রথম Owner |
 | `EMAIL_FROM` | স্পেস/`<>` থাকলে কোট |
 | `POSTMARK_SERVER_TOKEN` | HTTP API |
+| `META_APP_ID` | Facebook app (once). Tenants only click Connect |
+| `META_APP_SECRET` | Facebook app secret |
+| `META_WEBHOOK_VERIFY_TOKEN` | any long random string you also paste in Meta webhooks |
+| `GOOGLE_CLIENT_ID` | Google Cloud OAuth client (once) |
+| `GOOGLE_CLIENT_SECRET` | Google Cloud OAuth secret |
+| `GOOGLE_ADS_DEVELOPER_TOKEN` | optional; Ads API scope |
+
+Facebook app dashboard (once, not per user):
+
+- OAuth redirect: `https://email.avonixai.com/api/oauth/meta/callback`
+- Webhook: `https://email.avonixai.com/api/webhooks/meta` · field `leadgen` · verify token = `META_WEBHOOK_VERIFY_TOKEN`
+
+Google Cloud OAuth (once):
+
+- Redirect: `https://email.avonixai.com/api/oauth/google/callback`
+
+After env keys are set: `pm2 restart cadence --update-env`
+
+Tenants never paste these. Setup Center → Lead Sources → Connect → Facebook/Google sign-in.
 
 স্পেস বা `<>` থাকলে: `EMAIL_FROM="Cadence <noreply@…>"`
 
@@ -82,6 +101,7 @@ set -a && . ./.env && set +a
 
 CONFIRM=APPLY_EMPTY_POSTGRES bash deploy/apply-postgres-baseline.sh
 psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f prisma/postgres/0002_auth_import_setup.sql
+psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f prisma/postgres/0003_oauth_connections.sql
 npx prisma generate --schema prisma/schema.postgresql.prisma
 npm run db:seed:production
 ```

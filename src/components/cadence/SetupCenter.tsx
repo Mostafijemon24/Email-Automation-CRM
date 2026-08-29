@@ -24,7 +24,6 @@ type RoleMatrix = {
 const MONO = "var(--font-plex-mono), 'IBM Plex Mono', ui-monospace, monospace";
 const card: React.CSSProperties = { background: "var(--surface)", border: "1px solid var(--border)", borderRadius: 12, boxShadow: "var(--shadow)" };
 const inp: React.CSSProperties = { width: "100%", marginTop: 5, padding: "9px 11px", border: "1px solid var(--border-2)", borderRadius: 8, background: "var(--surface)", color: "var(--fg)", fontFamily: "inherit", fontSize: 12.5, WebkitAppearance: "none", appearance: "none", outline: "none", boxSizing: "border-box" };
-const CAPTURE_OPTS = ["Website Form", "WordPress Form", "Custom Website", "Meta Lead Form", "Google Business listing", "Manual Entry", "CSV Import"];
 const TABS: { id: SetupTab; label: string; icon: string }[] = [
   { id: "checklist", label: "Checklist", icon: "ph-list-checks" },
   { id: "business", label: "Business", icon: "ph-buildings" },
@@ -58,12 +57,6 @@ const FIELD_OPTS = [
   { v: "message", l: "Message" },
 ];
 
-function captureOf(s: { name: string; description?: string; type?: string }) {
-  if (s.description && CAPTURE_OPTS.includes(s.description)) return s.description;
-  const hit = CAPTURE_OPTS.find((m) => m.toLowerCase() === s.name.toLowerCase());
-  return hit || "Website Form";
-}
-
 export function setupIncompleteCount(boot: SetupBoot) {
   return setupChecklist(boot).filter((c) => !c.done).length;
 }
@@ -92,6 +85,7 @@ export function SetupCenter({
   onToggleStaff,
   onPerm,
   onGo,
+  initialTab,
 }: {
   boot: SetupBoot;
   roles: RoleMatrix | null;
@@ -101,8 +95,12 @@ export function SetupCenter({
   onToggleStaff: (id: string, action: "activate" | "deactivate") => void;
   onPerm: (roleId: string, permissionKey: string, enabled: boolean) => void;
   onGo: (s: "leads" | "websites" | "dashboard") => void;
+  initialTab?: SetupTab;
 }) {
-  const [tab, setTab] = useState<SetupTab>("checklist");
+  const [tab, setTab] = useState<SetupTab>(initialTab || "checklist");
+  useEffect(() => {
+    if (initialTab) setTab(initialTab);
+  }, [initialTab]);
   const [testDone, setTestDone] = useState(Boolean(boot.testLeadDone));
   const cl = setupChecklist({ ...boot, testLeadDone: testDone || boot.testLeadDone });
   const done = cl.filter((c) => c.done).length;
@@ -157,7 +155,7 @@ export function SetupCenter({
         {tab === "business" && <BusinessPanel boot={boot} onToast={onToast} onReload={onReload} />}
         {tab === "team" && <TeamPanel boot={boot} roles={roles} onInvite={onInvite} onToggleStaff={onToggleStaff} onPerm={onPerm} />}
         {tab === "categories" && <CategoriesPanel boot={boot} onToast={onToast} onReload={onReload} />}
-        {tab === "sources" && <SourcesPanel boot={boot} onToast={onToast} onReload={onReload} />}
+        {tab === "sources" && <SourcesPanel boot={boot} onToast={onToast} onReload={onReload} onImport={() => setTab("import")} />}
         {tab === "rules" && <RulesPanel boot={boot} testDone={testDone} onTestDone={() => setTestDone(true)} onToast={onToast} onReload={onReload} />}
         {tab === "import" && <ImportWizard boot={boot} onToast={onToast} onGoLeads={() => onGo("leads")} />}
         {tab === "capture" && <CapturePanel boot={boot} onToast={onToast} onReload={onReload} />}
@@ -367,65 +365,299 @@ function CategoriesPanel({ boot, onToast, onReload }: { boot: SetupBoot; onToast
   );
 }
 
-function SourcesPanel({ boot, onToast, onReload }: { boot: SetupBoot; onToast: (msg: string, icon?: string, color?: string) => void; onReload: () => Promise<unknown> }) {
-  const [newName, setNewName] = useState("");
-  const [newCapture, setNewCapture] = useState("Website Form");
-  async function save(s: SetupBoot["sources"][0], patch: { description?: string; active?: boolean }) {
-    try {
-      await api("/api/settings", { method: "POST", body: JSON.stringify({ kind: "source", id: s.id, name: s.name, description: patch.description ?? captureOf(s), active: patch.active ?? s.active }) });
-      await onReload();
-    } catch (e) { onToast((e as Error).message, "ph ph-warning", "var(--st-overdue)"); }
-  }
+function sourceKind(s: { name: string; type?: string }) {
+  const n = s.name.toLowerCase();
+  const t = (s.type || "").toLowerCase();
+  if (n.includes("wordpress") || t === "wordpress") return "wordpress";
+  if (n.includes("website") || t === "website") return "website";
+  if (n.includes("facebook")) return "facebook";
+  if (n.includes("instagram")) return "instagram";
+  if (n.includes("google ads")) return "google_ads";
+  if (n.includes("google business") || t === "directory") return "google_business";
+  if (t === "api" || n === "api") return "api";
+  if (t === "webhook" || n === "webhook") return "webhook";
+  if (t === "import" || n.includes("csv")) return "csv";
+  if (t === "manual" || n.includes("manual")) return "manual";
+  if (t === "referral" || n.includes("referral")) return "referral";
+  if (t === "organic") return "organic";
+  return "other";
+}
+
+function oauthProvider(kind: string): "meta" | "google" | null {
+  if (kind === "facebook" || kind === "instagram") return "meta";
+  if (kind === "google_ads" || kind === "google_business") return "google";
+  return null;
+}
+
+type OauthBoot = {
+  meta: boolean;
+  google: boolean;
+  connections: { id: string; provider: string; sourceId: string | null; accountName: string; pageName: string; status: string }[];
+};
+
+const SOURCE_META: Record<string, { icon: string; blurb: string; needsPipe: boolean }> = {
+  wordpress: { icon: "ph-wordpress-logo", blurb: "A form on your WordPress site sends the lead here.", needsPipe: true },
+  website: { icon: "ph-globe", blurb: "A contact form on your website sends the lead here.", needsPipe: true },
+  facebook: { icon: "ph-facebook-logo", blurb: "Sign in with Facebook. Cadence uses the app already on the server — you do not paste keys.", needsPipe: true },
+  instagram: { icon: "ph-instagram-logo", blurb: "Sign in with Facebook (Instagram Lead Ads). Same click-connect as Facebook.", needsPipe: true },
+  google_ads: { icon: "ph-megaphone", blurb: "Sign in with Google. Cadence uses the Google app already on the server.", needsPipe: true },
+  google_business: { icon: "ph-storefront", blurb: "Sign in with Google to link this Business Profile account.", needsPipe: true },
+  api: { icon: "ph-plugs-connected", blurb: "Another system sends leads here. Give these details to the person who built that system.", needsPipe: true },
+  webhook: { icon: "ph-lightning", blurb: "A tool (Zapier, Make, or similar) sends leads here automatically.", needsPipe: true },
+  csv: { icon: "ph-upload-simple", blurb: "You upload a spreadsheet of existing contacts.", needsPipe: false },
+  manual: { icon: "ph-keyboard", blurb: "Your team types the lead in with New Lead. Nothing to connect.", needsPipe: false },
+  referral: { icon: "ph-handshake", blurb: "When someone is referred, pick Referral as the source. Nothing to connect.", needsPipe: false },
+  organic: { icon: "ph-magnifying-glass", blurb: "When a website lead came from Google search, pick Organic Search. Nothing extra to install.", needsPipe: false },
+  other: { icon: "ph-broadcast", blurb: "Leads from this channel are sent to Cadence with the details below.", needsPipe: true },
+};
+
+function CopyRow({ value, label, onToast }: { value: string; label: string; onToast: (msg: string) => void }) {
   return (
-    <>
+    <div style={{ display: "flex", gap: 8, marginTop: 6 }}>
+      <input readOnly value={value} style={{ ...inp, marginTop: 0, fontFamily: MONO, fontSize: 11 }} />
+      <button type="button" onClick={async () => {
+        try {
+          await navigator.clipboard.writeText(value);
+          onToast(`${label} copied`);
+        } catch {
+          onToast("Copy failed — select the text instead");
+        }
+      }} style={{ padding: "7px 11px", border: "1px solid var(--border)", borderRadius: 8, background: "var(--surface)", color: "var(--fg-2)", fontSize: 12, cursor: "pointer", fontFamily: "inherit", flexShrink: 0 }}>Copy</button>
+    </div>
+  );
+}
+
+function SourcesPanel({ boot, onToast, onReload, onImport }: {
+  boot: SetupBoot;
+  onToast: (msg: string, icon?: string, color?: string) => void;
+  onReload: () => Promise<unknown>;
+  onImport: () => void;
+}) {
+  const [openId, setOpenId] = useState<string | null>(null);
+  const [busyId, setBusyId] = useState<string | null>(null);
+  const [keys, setKeys] = useState<Record<string, string>>({});
+  const [urls, setUrls] = useState<Record<string, string>>({});
+  const [domain, setDomain] = useState("");
+  const [newName, setNewName] = useState("");
+  const [defaultUrl, setDefaultUrl] = useState("");
+  const [oauth, setOauth] = useState<OauthBoot | null>(null);
+  const sites = boot.websites || [];
+
+  useEffect(() => {
+    api<{ ingestUrl: string }>("/api/websites").then((r) => setDefaultUrl(r.ingestUrl)).catch(() => {});
+    api<OauthBoot>("/api/oauth").then(setOauth).catch(() => setOauth({ meta: false, google: false, connections: [] }));
+  }, []);
+
+  async function connect(s: SetupBoot["sources"][0]) {
+    const kind = sourceKind(s);
+    if (kind === "csv") {
+      onImport();
+      return;
+    }
+    if (kind === "manual" || kind === "referral" || kind === "organic") {
+      setOpenId(s.id);
+      return;
+    }
+    const provider = oauthProvider(kind);
+    if (provider) {
+      setBusyId(s.id);
+      try {
+        const status = oauth || (await api<OauthBoot>("/api/oauth"));
+        if (!oauth) setOauth(status);
+        const ready = provider === "meta" ? status.meta : status.google;
+        if (!ready) {
+          setOpenId(s.id);
+          onToast("The Cadence host still needs to add the Facebook/Google app on the server. You never paste keys yourself.", "ph ph-warning", "var(--st-overdue)");
+          return;
+        }
+        window.location.href = `/api/oauth/start?provider=${provider}&sourceId=${encodeURIComponent(s.id)}`;
+      } catch (e) {
+        onToast((e as Error).message, "ph ph-warning", "var(--st-overdue)");
+      } finally {
+        setBusyId(null);
+      }
+      return;
+    }
+    if (kind === "website") {
+      const mappedSite = (boot.websites || []).some((w) => w.sourceId === s.id);
+      if (!mappedSite && openId !== s.id) {
+        setOpenId(s.id);
+        return;
+      }
+    }
+    setBusyId(s.id);
+    try {
+      const r = await api<{ mode: string; created?: boolean; ingestUrl?: string; websiteId?: string; apiKey?: string | null }>("/api/setup-center", {
+        method: "POST",
+        body: JSON.stringify({ action: "connect-source", sourceId: s.id, domain: kind === "website" ? domain : undefined }),
+      });
+      if (r.ingestUrl) setUrls((m) => ({ ...m, [s.id]: r.ingestUrl! }));
+      if (r.apiKey) setKeys((m) => ({ ...m, [s.id]: r.apiKey! }));
+      await onReload();
+      setOpenId(s.id);
+      onToast(r.created ? `${s.name} is ready — finish the last clicks below` : `${s.name} is connected`);
+    } catch (e) {
+      onToast((e as Error).message, "ph ph-warning", "var(--st-overdue)");
+    } finally {
+      setBusyId(null);
+    }
+  }
+
+  async function disconnectOauthRow(s: SetupBoot["sources"][0]) {
+    const kind = sourceKind(s);
+    const provider = oauthProvider(kind);
+    if (!provider) return;
+    setBusyId(s.id);
+    try {
+      await api("/api/oauth", { method: "POST", body: JSON.stringify({ action: "disconnect", provider, sourceId: s.id }) });
+      setOauth((cur) => (cur ? { ...cur, connections: cur.connections.filter((c) => c.sourceId !== s.id) } : cur));
+      onToast(`${s.name} disconnected`);
+    } catch (e) {
+      onToast((e as Error).message, "ph ph-warning", "var(--st-overdue)");
+    } finally {
+      setBusyId(null);
+    }
+  }
+
+  async function newKey(s: SetupBoot["sources"][0]) {
+    const site = sites.find((w) => w.sourceId === s.id);
+    if (!site) return;
+    try {
+      const r = await api<{ apiKey: string }>(`/api/websites/${site.id}`, { method: "PATCH", body: JSON.stringify({ rotateKey: true }) });
+      setKeys((m) => ({ ...m, [s.id]: r.apiKey }));
+      onToast("New key created — paste it where you connected this source");
+    } catch (e) {
+      onToast((e as Error).message, "ph ph-warning", "var(--st-overdue)");
+    }
+  }
+
+  return (
     <div style={{ ...card, overflow: "hidden" }}>
       <div style={{ padding: "14px 16px", borderBottom: "1px solid var(--border)" }}>
-        <span style={{ fontWeight: 600, fontSize: 13.5 }}>Lead sources & capture</span>
-        <div style={{ fontSize: 11.5, color: "var(--fg-3)", marginTop: 2 }}><strong>Source</strong> = where the lead came from (e.g. Google Ads). <strong>Capture method</strong> = how it reached Cadence (e.g. Website Form). Kept separate for accurate reporting.</div>
-      </div>
-      <div style={{ display: "grid", gridTemplateColumns: "1.2fr 1fr 60px 44px 40px", gap: 8, padding: "8px 16px", background: "var(--surface-2)", fontSize: 10, fontWeight: 600, letterSpacing: ".04em", textTransform: "uppercase", color: "var(--fg-3)" }}>
-        <span>Source</span><span>Capture method</span><span style={{ textAlign: "right" }}>Leads</span><span style={{ textAlign: "center" }}>Active</span><span />
+        <span style={{ fontWeight: 600, fontSize: 13.5 }}>Connect where leads come from</span>
+        <div style={{ fontSize: 12, color: "var(--fg-3)", marginTop: 4, lineHeight: 1.5 }}>Facebook, Instagram, and Google: click Connect and sign in — like Google login. The app keys live on the Cadence server, not in your account. WordPress and website forms still use the plugin or a one-time paste for that site.</div>
       </div>
       {boot.sources.map((s) => {
-        const active = s.active !== false;
+        const kind = sourceKind(s);
+        const meta = SOURCE_META[kind];
+        const mapped = sites.some((w) => w.sourceId === s.id);
+        const provider = oauthProvider(kind);
+        const oauthRow = (oauth?.connections || []).find((c) => c.sourceId === s.id && c.status === "connected");
+        const connected = provider ? Boolean(oauthRow) : meta.needsPipe ? mapped : true;
+        const open = openId === s.id;
+        const url = urls[s.id] || (mapped ? defaultUrl : "");
+        const key = keys[s.id];
+        const platformReady = provider === "meta" ? Boolean(oauth?.meta) : provider === "google" ? Boolean(oauth?.google) : true;
         return (
-          <div key={s.id} style={{ display: "grid", gridTemplateColumns: "1.2fr 1fr 60px 44px 40px", gap: 8, alignItems: "center", padding: "9px 16px", borderBottom: "1px solid var(--border)", opacity: active ? 1 : 0.55 }}>
-            <span style={{ fontSize: 12.5, fontWeight: 500, display: "flex", alignItems: "center", gap: 7 }}><i className="ph ph-broadcast" style={{ color: "var(--fg-3)" }} />{s.name}</span>
-            <select value={captureOf(s)} onChange={(e) => void save(s, { description: e.target.value })} style={{ padding: "6px 8px", border: "1px solid var(--border)", borderRadius: 7, background: "var(--surface-2)", color: "var(--fg-2)", fontFamily: "inherit", fontSize: 11.5, cursor: "pointer" }}>
-              {CAPTURE_OPTS.map((o) => <option key={o} value={o}>{o}</option>)}
-            </select>
-            <span style={{ fontSize: 10.5, color: "var(--fg-3)", fontFamily: MONO, textAlign: "right" }}>{s.count || 0}</span>
-            <button type="button" onClick={() => void save(s, { active: !active })} style={{ justifySelf: "center", width: 36, height: 21, borderRadius: 20, border: "none", cursor: "pointer", position: "relative", background: active ? "var(--st-converted)" : "var(--border-2)" }}>
-              <span style={{ position: "absolute", top: 2, left: active ? 18 : 2, width: 17, height: 17, borderRadius: "50%", background: "#fff", transition: ".15s" }} />
-            </button>
-            <button type="button" title={(s.count || 0) > 0 ? "In use — replace or deactivate" : "Delete source"} onClick={async () => {
-              try {
-                const r = await api<{ deactivated?: boolean }>("/api/settings", { method: "PUT", body: JSON.stringify({ id: s.id, kind: "source", remove: true }) });
-                onToast(r.deactivated ? "Source is in use — deactivated instead" : "Source deleted");
-                await onReload();
-              } catch (e) { onToast((e as Error).message, "ph ph-warning", "var(--st-overdue)"); }
-            }} style={{ justifySelf: "center", border: "none", background: "none", color: "var(--fg-3)", cursor: "pointer", padding: 4 }}><i className="ph ph-trash" style={{ fontSize: 15 }} /></button>
+          <div key={s.id} style={{ borderBottom: "1px solid var(--border)", opacity: s.active === false ? 0.55 : 1 }}>
+            <div style={{ display: "flex", alignItems: "center", gap: 12, padding: "12px 16px" }}>
+              <i className={`ph ${meta.icon}`} style={{ fontSize: 20, color: "var(--primary)", width: 22, flexShrink: 0 }} />
+              <div style={{ flex: 1, minWidth: 0 }}>
+                <div style={{ fontWeight: 600, fontSize: 13 }}>{s.name}</div>
+                <div style={{ fontSize: 11.5, color: "var(--fg-3)" }}>{meta.blurb}</div>
+              </div>
+              <span style={{ fontSize: 10.5, fontWeight: 600, padding: "3px 8px", borderRadius: 20, background: connected ? "color-mix(in oklab,var(--st-converted) 16%,transparent)" : "var(--surface-3)", color: connected ? "var(--st-converted)" : "var(--fg-3)" }}>{connected ? (meta.needsPipe ? "Connected" : "Ready") : "Not connected"}</span>
+              <span style={{ fontSize: 10.5, color: "var(--fg-3)", fontFamily: MONO, width: 52, textAlign: "right" }}>{s.count || 0}</span>
+              <button type="button" disabled={busyId === s.id} onClick={() => void (open && connected && kind !== "csv" ? setOpenId(null) : connect(s))} style={{ padding: "7px 12px", border: "none", borderRadius: 8, background: connected && kind !== "csv" ? "var(--surface-2)" : "var(--primary)", color: connected && kind !== "csv" ? "var(--fg)" : "var(--primary-fg)", fontWeight: 600, fontSize: 12, cursor: "pointer", fontFamily: "inherit", flexShrink: 0 }}>
+                {busyId === s.id ? "Connecting…" : kind === "csv" ? "Upload spreadsheet" : connected ? (open ? "Hide" : "Manage") : "Connect"}
+              </button>
+            </div>
+            {open && (
+              <div style={{ padding: "0 16px 16px 50px" }}>
+                {kind === "website" && !mapped && (
+                  <div style={{ marginBottom: 12, maxWidth: 360 }}>
+                    <label style={{ fontSize: 11.5, fontWeight: 600, color: "var(--fg-2)" }}>Website address (optional)</label>
+                    <input value={domain} onChange={(e) => setDomain(e.target.value)} placeholder="yoursite.com" style={inp} />
+                    <button type="button" disabled={busyId === s.id} onClick={() => void connect(s)} style={{ marginTop: 10, padding: "8px 13px", border: "none", borderRadius: 8, background: "var(--primary)", color: "var(--primary-fg)", fontWeight: 600, fontSize: 12, cursor: "pointer", fontFamily: "inherit" }}>Connect this website</button>
+                  </div>
+                )}
+                {kind === "wordpress" && (
+                  <ol style={{ margin: 0, paddingLeft: 18, fontSize: 12.5, color: "var(--fg-2)", lineHeight: 1.7 }}>
+                    <li>Download the Cadence plugin and install it on WordPress (Plugins → Upload).</li>
+                    <li>Open <strong>Settings → Cadence Leads</strong>.</li>
+                    <li>Paste the address and secret key below, then Save.</li>
+                    <li>Your existing Contact Form 7 / WPForms / Gravity / Fluent form will send leads automatically. Or add <code>[cadence_form]</code> to a page.</li>
+                  </ol>
+                )}
+                {kind === "website" && (
+                  <ol style={{ margin: 0, paddingLeft: 18, fontSize: 12.5, color: "var(--fg-2)", lineHeight: 1.7 }}>
+                    <li>Click Connect if you have not already.</li>
+                    <li>Send the address and key to the person who built the site form — they paste them once.</li>
+                    <li>After that, every form submit becomes a lead. You do not touch code again.</li>
+                  </ol>
+                )}
+                {(kind === "facebook" || kind === "instagram") && (
+                  platformReady ? (
+                    <ol style={{ margin: 0, paddingLeft: 18, fontSize: 12.5, color: "var(--fg-2)", lineHeight: 1.7 }}>
+                      <li>Click Connect. Facebook opens — same idea as Sign in with Google.</li>
+                      <li>Approve the Page that runs your lead ads.</li>
+                      <li>Done. New Lead Ads land in Cadence. You never paste an API key.</li>
+                    </ol>
+                  ) : (
+                    <div style={{ fontSize: 12.5, color: "var(--fg-2)", lineHeight: 1.6 }}>Facebook is not on this Cadence server yet. The host adds the Facebook app once in the server environment. After that, every workspace only clicks Connect.</div>
+                  )
+                )}
+                {(kind === "google_ads" || kind === "google_business") && (
+                  platformReady ? (
+                    <ol style={{ margin: 0, paddingLeft: 18, fontSize: 12.5, color: "var(--fg-2)", lineHeight: 1.7 }}>
+                      <li>Click Connect. Google’s sign-in window opens.</li>
+                      <li>Choose the Google account for this source.</li>
+                      <li>Done. The Google app already lives on the Cadence server — you do not paste client IDs or secrets.</li>
+                    </ol>
+                  ) : (
+                    <div style={{ fontSize: 12.5, color: "var(--fg-2)", lineHeight: 1.6 }}>Google is not on this Cadence server yet. The host adds the Google app once in the server environment. After that, every workspace only clicks Connect.</div>
+                  )
+                )}
+                {oauthRow && (
+                  <div style={{ marginTop: 12, fontSize: 12.5, color: "var(--fg-2)" }}>
+                    Linked as <strong>{oauthRow.pageName || oauthRow.accountName || "connected account"}</strong>
+                    <button type="button" disabled={busyId === s.id} onClick={() => void disconnectOauthRow(s)} style={{ marginLeft: 10, padding: "6px 10px", border: "1px solid var(--border)", borderRadius: 8, background: "var(--surface)", color: "var(--fg-2)", fontSize: 12, cursor: "pointer", fontFamily: "inherit" }}>Disconnect</button>
+                  </div>
+                )}
+                {(kind === "api" || kind === "webhook" || kind === "other") && (
+                  <ol style={{ margin: 0, paddingLeft: 18, fontSize: 12.5, color: "var(--fg-2)", lineHeight: 1.7 }}>
+                    <li>Click Connect.</li>
+                    <li>Copy the address and key.</li>
+                    <li>Give them to the person or tool that will send leads (Zapier, Make, or your developer). Ask them to send name, email, phone, and message.</li>
+                  </ol>
+                )}
+                {kind === "manual" && <div style={{ fontSize: 12.5, color: "var(--fg-2)" }}>No connection. Click <strong>+ New Lead</strong> at the top of Cadence and choose Manual Entry as the source.</div>}
+                {kind === "referral" && <div style={{ fontSize: 12.5, color: "var(--fg-2)" }}>No connection. When you add or import a referred person, choose Referral as the source so reports stay accurate.</div>}
+                {kind === "organic" && <div style={{ fontSize: 12.5, color: "var(--fg-2)" }}>No extra app. Connect Website Form or WordPress once. When a visitor came from Google search, choose Organic Search on that lead (or send source name Organic Search from the form).</div>}
+                {kind === "wordpress" && (
+                  <a href="/cadence-leads.zip" download style={{ display: "inline-block", marginTop: 12, padding: "8px 13px", borderRadius: 8, background: "var(--primary)", color: "var(--primary-fg)", fontWeight: 600, fontSize: 12.5, textDecoration: "none" }}>1. Download WordPress plugin</a>
+                )}
+                {meta.needsPipe && url && !provider && (
+                  <div style={{ marginTop: 14, maxWidth: 560 }}>
+                    <div style={{ fontSize: 11.5, fontWeight: 600, color: "var(--fg-2)" }}>Address to paste</div>
+                    <CopyRow value={url} label="Address" onToast={(m) => onToast(m)} />
+                    <div style={{ fontSize: 11.5, fontWeight: 600, color: "var(--fg-2)", marginTop: 10 }}>Secret key</div>
+                    {key ? <CopyRow value={key} label="Key" onToast={(m) => onToast(m)} /> : (
+                      <div style={{ fontSize: 12, color: "var(--fg-3)", marginTop: 6 }}>
+                        The key is shown only the first time. Need it again?{" "}
+                        <button type="button" onClick={() => void newKey(s)} style={{ border: "none", background: "none", color: "var(--primary)", fontWeight: 600, cursor: "pointer", fontFamily: "inherit", fontSize: 12, padding: 0 }}>Make a new key</button>
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
+            )}
           </div>
         );
       })}
       <div style={{ display: "flex", alignItems: "center", gap: 10, padding: "12px 16px", background: "var(--surface-2)" }}>
-        <input value={newName} onChange={(e) => setNewName(e.target.value)} placeholder="New source name…" style={{ flex: 1, padding: "8px 10px", border: "1px solid var(--border-2)", borderRadius: 8, background: "var(--surface)", color: "var(--fg)", fontFamily: "inherit", fontSize: 12.5 }} />
-        <select value={newCapture} onChange={(e) => setNewCapture(e.target.value)} style={{ padding: 8, border: "1px solid var(--border-2)", borderRadius: 8, background: "var(--surface)", color: "var(--fg-2)", fontFamily: "inherit", fontSize: 11.5, cursor: "pointer" }}>
-          {CAPTURE_OPTS.map((o) => <option key={o} value={o}>{o}</option>)}
-        </select>
+        <input value={newName} onChange={(e) => setNewName(e.target.value)} placeholder="Another source name…" style={{ flex: 1, padding: "8px 10px", border: "1px solid var(--border-2)", borderRadius: 8, background: "var(--surface)", color: "var(--fg)", fontFamily: "inherit", fontSize: 12.5 }} />
         <button type="button" onClick={async () => {
           if (!newName.trim()) return;
           try {
-            await api("/api/settings", { method: "POST", body: JSON.stringify({ kind: "source", name: newName.trim(), description: newCapture }) });
+            await api("/api/settings", { method: "POST", body: JSON.stringify({ kind: "source", name: newName.trim(), type: "other", description: "Custom source" }) });
             setNewName("");
             await onReload();
-            onToast("Source added");
+            onToast("Source added — click Connect");
           } catch (e) { onToast((e as Error).message, "ph ph-warning", "var(--st-overdue)"); }
-        }} style={{ padding: "8px 15px", border: "none", borderRadius: 8, background: "var(--primary)", color: "var(--primary-fg)", fontWeight: 600, fontSize: 12, cursor: "pointer", fontFamily: "inherit" }}><i className="ph-bold ph-plus" /> Add</button>
+        }} style={{ padding: "8px 15px", border: "none", borderRadius: 8, background: "var(--primary)", color: "var(--primary-fg)", fontWeight: 600, fontSize: 12, cursor: "pointer", fontFamily: "inherit" }}>Add source</button>
       </div>
     </div>
-    <CapturePanel boot={boot} onToast={onToast} onReload={onReload} compact />
-    </>
   );
 }
 

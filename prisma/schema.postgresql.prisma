@@ -40,6 +40,7 @@ model Organization {
   savedFilters      SavedFilter[]
   assignmentRules   AssignmentRule[]
   importJobs        ImportJob[]
+  oauthConnections  OauthConnection[]
 
   @@map("organizations")
 }
@@ -569,6 +570,31 @@ model SavedFilter {
 
   @@index([organizationId, userId])
   @@map("saved_filters")
+}
+
+model OauthConnection {
+  id              String    @id @default(cuid())
+  organizationId  String    @map("organization_id")
+  provider        String
+  sourceId        String?   @map("source_id")
+  accountId       String    @default("") @map("account_id")
+  accountName     String    @default("") @map("account_name")
+  pageId          String    @default("") @map("page_id")
+  pageName        String    @default("") @map("page_name")
+  accessTokenEnc  String    @map("access_token_enc")
+  refreshTokenEnc String    @default("") @map("refresh_token_enc")
+  tokenExpiresAt  DateTime? @map("token_expires_at")
+  status          String    @default("connected")
+  extra           String    @default("{}")
+  createdAt       DateTime  @default(now()) @map("created_at")
+  updatedAt       DateTime  @updatedAt @map("updated_at")
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@unique([organizationId, provider, sourceId])
+  @@index([pageId])
+  @@index([organizationId, provider])
+  @@map("oauth_connections")
 }
 
 model StaffInvite {
