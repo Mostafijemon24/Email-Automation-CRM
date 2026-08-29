@@ -594,7 +594,7 @@ function SourcesPanel({ boot, onToast, onReload, onImport }: {
                     <li>Download the Cadence plugin and install it on WordPress (Plugins → Upload).</li>
                     <li>Open <strong>Settings → Cadence Leads</strong>.</li>
                     <li>Paste the address and secret key below, then Save.</li>
-                    <li>Your existing Contact Form 7 / WPForms / Gravity / Fluent form will send leads automatically. Or add <code>[cadence_form]</code> to a page.</li>
+                    <li>After you save, any public form on that WordPress site — any builder, page, or pop-up — sends leads here. Login, search, and checkout are ignored.</li>
                   </ol>
                 )}
                 {kind === "website" && (

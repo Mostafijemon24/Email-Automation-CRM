@@ -149,7 +149,7 @@ systemctl reload httpd
 ডাউনলোড: https://email.avonixai.com/cadence-leads.zip
 
 সাইটে: **Plugins → Upload** → Activate → **Settings → Cadence Leads** → Cadence থেকে URL ও secret key পেস্ট।  
-Contact Form 7 / WPForms / Gravity Forms / Fluent Forms অটো; অথবা শর্টকোড `[cadence_form]`।
+সাইটে কানেক্ট থাকলে যেকোনো পাবলিক ফর্ম সাবমিট (যেকোনো বিল্ডার, পপ-আপসহ) অটো; লগইন/সার্চ/চেকআউট বাদ। অপশনাল শর্টকোড `[cadence_form]`।
 
 ---
 
