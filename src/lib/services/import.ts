@@ -19,6 +19,18 @@ function mappedValue(headers: string[], row: string[], mapping: ColumnMap, field
   return sanitizeCsvCell((row[idx] || "").trim());
 }
 
+function mappedName(headers: string[], row: string[], mapping: ColumnMap) {
+  const name = mappedValue(headers, row, mapping, "name");
+  if (name) return name;
+  return `${mappedValue(headers, row, mapping, "first")} ${mappedValue(headers, row, mapping, "last")}`.trim();
+}
+
+export type ImportDefaults = {
+  sourceId?: string;
+  categoryId?: string;
+  assignedUserId?: string;
+};
+
 export async function analyzeImport(user: SessionUser, filename: string, text: string) {
   requirePermission(user, "leads.create");
   if (Buffer.byteLength(text, "utf8") > MAX_BYTES) throw errors.validation("File is too large (max 2 MB)");
@@ -37,34 +49,59 @@ export async function analyzeImport(user: SessionUser, filename: string, text: s
 export async function previewImport(user: SessionUser, text: string, mapping: ColumnMap) {
   requirePermission(user, "leads.create");
   const { headers, rows } = parseCsv(text);
-  if (!Object.values(mapping).includes("name")) {
+  if (!Object.values(mapping).includes("name") && !Object.values(mapping).includes("first")) {
     throw errors.validation("Map a column to Name before continuing");
   }
   const errorsOut: { row: number; message: string }[] = [];
   const warnings: { row: number; message: string }[] = [];
   let duplicates = 0;
   let valid = 0;
+  const previewRows: {
+    num: number;
+    name: string;
+    contact: string;
+    cat: string;
+    status: "valid" | "duplicate" | "invalid";
+    note: string;
+  }[] = [];
   for (let i = 0; i < rows.length; i++) {
-    const name = mappedValue(headers, rows[i], mapping, "name");
+    const name = mappedName(headers, rows[i], mapping);
     const email = mappedValue(headers, rows[i], mapping, "email");
     const phone = mappedValue(headers, rows[i], mapping, "phone");
+    const catRaw = mappedValue(headers, rows[i], mapping, "category");
+    let status: "valid" | "duplicate" | "invalid" = "valid";
+    let note = "";
     if (!name) {
       errorsOut.push({ row: i + 2, message: "Name is required" });
-      continue;
-    }
-    if (email && !normalizeEmail(email)) {
+      status = "invalid";
+      note = "Name is required";
+    } else if (email && !normalizeEmail(email)) {
       errorsOut.push({ row: i + 2, message: "Invalid email" });
-      continue;
+      status = "invalid";
+      note = "Invalid email";
+    } else {
+      if (phone && !normalizePhone(phone) && phone.replace(/\D/g, "").length < 7) {
+        warnings.push({ row: i + 2, message: "Phone may be incomplete" });
+      }
+      const dups = await findDuplicates(user.organizationId, { email: email || undefined, phone: phone || undefined });
+      if (dups.length) {
+        duplicates += 1;
+        warnings.push({ row: i + 2, message: "Possible duplicate of an existing lead" });
+        status = "duplicate";
+        note = dups[0].name;
+      }
+      if (status === "valid") valid += 1;
     }
-    if (phone && !normalizePhone(phone) && phone.replace(/\D/g, "").length < 7) {
-      warnings.push({ row: i + 2, message: "Phone may be incomplete" });
+    if (previewRows.length < 12) {
+      previewRows.push({
+        num: i + 1,
+        name: name || "—",
+        contact: email || phone || "—",
+        cat: catRaw || "(default)",
+        status,
+        note,
+      });
     }
-    const dups = await findDuplicates(user.organizationId, { email: email || undefined, phone: phone || undefined });
-    if (dups.length) {
-      duplicates += 1;
-      warnings.push({ row: i + 2, message: "Possible duplicate of an existing lead" });
-    }
-    valid += 1;
   }
   return {
     rowCount: rows.length,
@@ -73,6 +110,7 @@ export async function previewImport(user: SessionUser, text: string, mapping: Co
     duplicateCount: duplicates,
     errors: errorsOut.slice(0, 50),
     warnings: warnings.slice(0, 50),
+    rows: previewRows,
   };
 }
 
@@ -82,6 +120,7 @@ export async function confirmImport(
   text: string,
   mapping: ColumnMap,
   duplicateMode: "skip" | "create" = "skip",
+  defaults?: ImportDefaults,
 ) {
   requirePermission(user, "leads.create");
   const { headers, rows } = parseCsv(text);
@@ -112,7 +151,7 @@ export async function confirmImport(
   let failed = 0;
 
   for (let i = 0; i < rows.length; i++) {
-    const name = mappedValue(headers, rows[i], mapping, "name");
+    const name = mappedName(headers, rows[i], mapping);
     const email = mappedValue(headers, rows[i], mapping, "email") || undefined;
     const phone = mappedValue(headers, rows[i], mapping, "phone") || undefined;
     const categoryName = mappedValue(headers, rows[i], mapping, "category");
@@ -134,13 +173,15 @@ export async function confirmImport(
       }
       const category = categoryName
         ? categories.find((c) => c.name.toLowerCase() === categoryName.toLowerCase())
-        : undefined;
+        : categories.find((c) => c.id === defaults?.categoryId);
       const source = sourceName
         ? sources.find((s) => s.name.toLowerCase() === sourceName.toLowerCase())
-        : csvSource;
+        : sources.find((s) => s.id === defaults?.sourceId) || csvSource;
       const assignee = staffName
         ? staff.find((s) => s.name.toLowerCase() === staffName.toLowerCase() || s.email.toLowerCase() === staffName.toLowerCase())
-        : undefined;
+        : defaults?.assignedUserId
+          ? staff.find((s) => s.id === defaults.assignedUserId)
+          : undefined;
       await createLead(
         user,
         {

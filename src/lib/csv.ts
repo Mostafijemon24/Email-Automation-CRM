@@ -58,6 +58,8 @@ export function parseCsv(text: string): { headers: string[]; rows: string[][] } 
 
 export const IMPORT_FIELDS = [
   "name",
+  "first",
+  "last",
   "email",
   "phone",
   "category",
@@ -75,6 +77,8 @@ export function suggestMapping(headers: string[]): Record<string, ImportField> {
   for (const h of headers) {
     const n = h.toLowerCase().replace(/[^a-z0-9]+/g, "");
     if (["name", "fullname", "leadname", "contact"].includes(n)) map[h] = "name";
+    else if (["firstname", "first", "givenname"].includes(n)) map[h] = "first";
+    else if (["lastname", "last", "surname", "familyname"].includes(n)) map[h] = "last";
     else if (["email", "emailaddress", "mail"].includes(n)) map[h] = "email";
     else if (["phone", "mobile", "tel", "telephone", "phonenumber"].includes(n)) map[h] = "phone";
     else if (["category", "service", "interest"].includes(n)) map[h] = "category";

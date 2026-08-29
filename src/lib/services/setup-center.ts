@@ -1,121 +1,101 @@
 import { prisma } from "../db";
 import type { SessionUser } from "../auth";
 import { requirePermission } from "../auth";
-import { mailConfigured } from "../mail";
 import { writeAudit } from "./activity";
 import { createLead } from "./leads";
+import { encodeMatchRule, parseMatchRule } from "./assignment";
+import { errors } from "../errors";
 
 export type SetupStep = {
   id: string;
   title: string;
   explanation: string;
   done: boolean;
-  optional?: boolean;
+  tab: string;
 };
 
 export async function setupProgress(user: SessionUser) {
   requirePermission(user, "settings.manage");
   const orgId = user.organizationId;
-  const [org, categories, sources, assignedCats, websites, staff, importCount, testLead] = await Promise.all([
+  const [org, categories, sources, assignedCats, websites, staff, matchRows, testLead] = await Promise.all([
     prisma.organization.findUniqueOrThrow({ where: { id: orgId } }),
-    prisma.leadCategory.count({ where: { organizationId: orgId, archivedAt: null } }),
-    prisma.leadSource.count({ where: { organizationId: orgId, archivedAt: null } }),
+    prisma.leadCategory.count({ where: { organizationId: orgId, archivedAt: null, active: true } }),
+    prisma.leadSource.count({ where: { organizationId: orgId, archivedAt: null, active: true } }),
     prisma.leadCategory.count({ where: { organizationId: orgId, archivedAt: null, defaultAssigneeId: { not: null } } }),
     prisma.website.count({ where: { organizationId: orgId } }),
     prisma.user.count({ where: { organizationId: orgId, status: { in: ["active", "invited"] } } }),
-    prisma.importJob.count({ where: { organizationId: orgId } }),
+    prisma.assignmentRule.findMany({ where: { organizationId: orgId, active: true } }),
     prisma.lead.findFirst({
       where: { organizationId: orgId, message: { contains: "Cadence test lead" } },
       select: { id: true },
     }),
   ]);
+  const matchCount = matchRows.map(parseMatchRule).filter(Boolean).length;
 
   const steps: SetupStep[] = [
     {
-      id: "profile",
+      id: "business",
       title: "Business profile",
-      explanation: "Your business name and timezone are used on reports and follow-up dates.",
+      explanation: "Name your workspace and set timezone.",
       done: Boolean(org.name.trim()),
+      tab: "business",
     },
     {
       id: "team",
-      title: "Team",
-      explanation: "Invite the people who will call and follow up with leads. You can skip this and add them later.",
-      done: staff > 1,
-      optional: true,
+      title: "Invite your team",
+      explanation: "Add the staff who will handle leads.",
+      done: staff > 0,
+      tab: "team",
     },
     {
       id: "categories",
       title: "Lead categories",
-      explanation: "Categories are the types of work people ask for (for example: a service, a product, or a case type).",
+      explanation: "The services or inquiry types you offer.",
       done: categories > 0,
+      tab: "categories",
     },
     {
       id: "sources",
       title: "Lead sources",
-      explanation: "Sources tell you where each lead came from so you can see what is working.",
+      explanation: "Where your leads come from.",
       done: sources > 0,
+      tab: "sources",
     },
     {
-      id: "assignment",
-      title: "Who should receive new leads",
-      explanation: "Choose a default teammate for each category so new inquiries are not left unassigned.",
-      done: assignedCats > 0 || staff === 1,
-      optional: true,
+      id: "rules",
+      title: "Assignment rules",
+      explanation: "Route each category to the right person.",
+      done: matchCount > 0 || assignedCats > 0,
+      tab: "rules",
     },
     {
       id: "capture",
-      title: "Connect your website",
-      explanation: "Add the website that should send form submissions into Cadence.",
+      title: "Connect lead capture",
+      explanation: "Connect a website form (coming next).",
       done: websites > 0,
-    },
-    {
-      id: "email",
-      title: "Email delivery",
-      explanation: "Cadence uses Postmark (or SMTP) to send sign-in codes, password resets, and team invites.",
-      done: mailConfigured(),
-    },
-    {
-      id: "import",
-      title: "Import existing leads",
-      explanation: "If you already have a spreadsheet of leads, upload it. You can skip this.",
-      done: importCount > 0,
-      optional: true,
+      tab: "capture",
     },
     {
       id: "test",
       title: "Send a test lead",
-      explanation: "Create a sample lead so you can see how intake, assignment, and the timeline work.",
+      explanation: "Confirm routing works end to end.",
       done: Boolean(testLead),
-    },
-    {
-      id: "finish",
-      title: "Finish setup",
-      explanation: "When you are ready, mark setup complete and go to your dashboard.",
-      done: Boolean(org.setupCompletedAt),
+      tab: "rules",
     },
   ];
 
-  const required = steps.filter((s) => !s.optional);
-  const requiredDone = required.filter((s) => s.done).length;
   const doneCount = steps.filter((s) => s.done).length;
   return {
     org: { name: org.name, timezone: org.timezone, setupCompletedAt: org.setupCompletedAt },
     steps,
     percent: Math.round((doneCount / steps.length) * 100),
-    requiredPercent: Math.round((requiredDone / required.length) * 100),
+    progressLabel: `${doneCount} of ${steps.length} steps complete`,
     complete: Boolean(org.setupCompletedAt),
-    mailConfigured: mailConfigured(),
   };
 }
 
 export async function completeSetup(user: SessionUser) {
   requirePermission(user, "settings.manage");
-  const progress = await setupProgress(user);
-  const blocking = progress.steps.filter((s) => !s.optional && !s.done && s.id !== "finish");
-  if (blocking.length) {
-    return { ok: false, blocking: blocking.map((s) => s.title), progress };
-  }
   await prisma.organization.update({
     where: { id: user.organizationId },
     data: { setupCompletedAt: new Date() },
@@ -167,4 +147,71 @@ export async function sendTestLead(user: SessionUser) {
     target: "Test Lead",
   });
   return result;
+}
+
+export async function addAssignmentRule(
+  user: SessionUser,
+  input: { categoryId: string; sourceId?: string | null; staffId: string },
+) {
+  requirePermission(user, "settings.manage");
+  const orgId = user.organizationId;
+  const cat = await prisma.leadCategory.findFirst({
+    where: { id: input.categoryId, organizationId: orgId },
+  });
+  if (!cat) throw errors.notFound("Category not found");
+  const staff = await prisma.user.findFirst({
+    where: { id: input.staffId, organizationId: orgId, status: "active" },
+  });
+  if (!staff) throw errors.notFound("Staff not found");
+  if (input.sourceId) {
+    const src = await prisma.leadSource.findFirst({
+      where: { id: input.sourceId, organizationId: orgId },
+    });
+    if (!src) throw errors.notFound("Source not found");
+  }
+  const row = await prisma.assignmentRule.create({
+    data: {
+      organizationId: orgId,
+      strategy: "match",
+      name: encodeMatchRule({
+        categoryId: input.categoryId,
+        sourceId: input.sourceId || null,
+        staffId: input.staffId,
+      }),
+      active: true,
+    },
+  });
+  if (!input.sourceId) {
+    await prisma.leadCategory.update({
+      where: { id: cat.id },
+      data: { defaultAssigneeId: input.staffId },
+    });
+  }
+  await writeAudit({
+    organizationId: orgId,
+    actor: user,
+    action: "assignment_rule.created",
+    entityType: "assignment_rule",
+    entityId: row.id,
+    target: cat.name,
+  });
+  return { ok: true, rule: parseMatchRule({ ...row, active: true }) };
+}
+
+export async function deleteAssignmentRule(user: SessionUser, id: string) {
+  requirePermission(user, "settings.manage");
+  const row = await prisma.assignmentRule.findFirst({
+    where: { id, organizationId: user.organizationId },
+  });
+  if (!row) throw errors.notFound("Rule not found");
+  await prisma.assignmentRule.delete({ where: { id } });
+  await writeAudit({
+    organizationId: user.organizationId,
+    actor: user,
+    action: "assignment_rule.deleted",
+    entityType: "assignment_rule",
+    entityId: id,
+    target: row.name,
+  });
+  return { ok: true };
 }

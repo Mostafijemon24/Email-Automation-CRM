@@ -9,6 +9,7 @@
 Do **not** bind Cadence to `127.0.0.1:3000` on this VPS. That port is already `avonix-social-web`.
 
 Never run: `prisma migrate deploy`, `prisma migrate reset`, `npm run db:seed`.
+Never set `DEMO_MODE=true` on this host. Never load demo users or demo leads.
 
 ## Application deploy (no database wipe)
 

@@ -1,60 +1,43 @@
 # Cadence Lead CRM
 
-Production implementation of the approved Cadence design: real database, authentication, RBAC, and lead lifecycle.
+Production lead CRM: PostgreSQL, auth/OTP, RBAC, tenant isolation, follow-ups, import, and website ingest.
 
-## Quick start
+## Live
+
+- Site: https://email.avonixai.com
+- Deploy: [docs/DEPLOY.md](docs/DEPLOY.md)
+- GitHub: https://github.com/Mostafijemon24/Email-Automation-CRM
+
+## Local development
 
 ```bash
-cd cadence
+cp .env.example .env
 npm install
 npx prisma migrate dev
-npx prisma db seed
+npm run db:seed:production
 npm run dev
 ```
 
-Open [http://localhost:3000](http://localhost:3000).
+Then create the first Owner with `POST /api/setup` and `x-setup-secret` (see `.env.example`), or register at `/register`.
 
-### Demo logins (password: `demopassword`)
-
-| Role | Email |
-| --- | --- |
-| Owner | alex@northwind.co |
-| Admin / Manager | sarah@northwind.co |
-| Staff | james@northwind.co |
-| Staff | emily@northwind.co |
-| Staff | daniel@northwind.co |
-
-## Website / form ingest
-
-```bash
-curl -X POST http://localhost:3000/api/ingest/leads \
-  -H "Content-Type: application/json" \
-  -H "X-Api-Key: cad_demo_brightsmile_northwind" \
-  -H "Idempotency-Key: form-submit-001" \
-  -d '{"name":"Jordan Blake","email":"jordan@example.com","phone":"+1 (415) 555-0199","category":"Veneers","source":"Website Form","message":"Interested in veneers"}'
-```
-
-Demo keys (development only):
-
-- BrightSmile: `cad_demo_brightsmile_northwind`
-- Vista Medical: `cad_demo_vistamedical_northwind`
-- Keller Law: `cad_demo_kellerlaw_northwind`
+Do **not** run `npm run db:seed` against staging or production. That script loads a local Northwind dataset and is blocked when `NODE_ENV=production`.
 
 ## Environment
 
-Copy `.env.example` to `.env`. Required:
+Copy `.env.example` to `.env`. Required in production:
 
-- `DATABASE_URL` — SQLite file locally, PostgreSQL in production
+- `DATABASE_URL` — PostgreSQL
 - `AUTH_SECRET` — 16+ character signing secret
-
-Optional SMTP (`SMTP_HOST`, `SMTP_USER`, `SMTP_PASS`) for password-reset email. Without SMTP, reset links are printed to the server console.
+- `APP_URL` — public URL
+- `DEMO_MODE=false`
+- `POSTMARK_SERVER_TOKEN` or SMTP for sign-in codes and invites
 
 ## Scripts
 
 - `npm run dev` — development server
 - `npm test` — unit tests
-- `npm run build` — production build
-- `npx prisma migrate deploy` — apply migrations in production
+- `npm run build:postgres` — production build
+- `npm run db:seed:production` — org defaults only (no users, no leads)
 
 ## Health
 
