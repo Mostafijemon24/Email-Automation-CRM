@@ -1,6 +1,7 @@
 import { SignJWT, jwtVerify } from "jose";
 import bcrypt from "bcryptjs";
 import { cookies } from "next/headers";
+import type { NextRequest } from "next/server";
 import { prisma } from "./db";
 import { errors } from "./errors";
 import { displayRole, type PermissionKey } from "./permissions";
@@ -84,9 +85,18 @@ export async function clearSessionCookie() {
   jar.set(COOKIE, "", { httpOnly: true, sameSite: "lax", secure: cookieSecure(), path: "/", maxAge: 0 });
 }
 
-export async function loadSession(): Promise<SessionUser | null> {
-  const jar = await cookies();
-  const token = jar.get(COOKIE)?.value;
+function sessionTokenFromRequest(req: NextRequest | Request) {
+  if ("cookies" in req && typeof req.cookies?.get === "function") {
+    return req.cookies.get(COOKIE)?.value;
+  }
+  const raw = req.headers.get("cookie") || "";
+  const part = raw.split(";").map((s) => s.trim()).find((s) => s.startsWith(`${COOKIE}=`));
+  if (!part) return undefined;
+  return decodeURIComponent(part.slice(COOKIE.length + 1));
+}
+
+export async function loadSession(req?: NextRequest | Request): Promise<SessionUser | null> {
+  const token = req ? sessionTokenFromRequest(req) : (await cookies()).get(COOKIE)?.value;
   if (!token) return null;
   const userId = await readSessionUserId(token);
   if (!userId) return null;
@@ -117,8 +127,8 @@ export async function loadSession(): Promise<SessionUser | null> {
   };
 }
 
-export async function requireSession(): Promise<SessionUser> {
-  const s = await loadSession();
+export async function requireSession(req?: NextRequest | Request): Promise<SessionUser> {
+  const s = await loadSession(req);
   if (!s) throw errors.unauthorized();
   return s;
 }

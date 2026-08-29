@@ -10,7 +10,7 @@ export async function api(
 ) {
   try {
     if (!rateLimit(`api:${clientIp(req)}`, 300)) throw errors.rateLimited();
-    const user = await requireSession();
+    const user = await requireSession(req);
     return await handler(user, req);
   } catch (err) {
     return handleError(err);
