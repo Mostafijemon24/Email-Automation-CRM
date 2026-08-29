@@ -19,15 +19,20 @@ final class Cadence_Leads_Plugin
     {
         add_action('admin_menu', array($this, 'menu'));
         add_action('admin_init', array($this, 'register'));
-        add_action('wp_enqueue_scripts', array($this, 'front_styles'));
+        add_action('wp_enqueue_scripts', array($this, 'front_assets'));
         add_shortcode('cadence_form', array($this, 'shortcode'));
         add_action('admin_post_nopriv_cadence_leads_submit', array($this, 'handle_shortcode'));
         add_action('admin_post_cadence_leads_submit', array($this, 'handle_shortcode'));
+        add_action('wp_ajax_cadence_leads_capture', array($this, 'handle_generic_ajax'));
+        add_action('wp_ajax_nopriv_cadence_leads_capture', array($this, 'handle_generic_ajax'));
+        add_action('template_redirect', array($this, 'capture_front_post'));
         add_action('wpcf7_mail_sent', array($this, 'from_cf7'));
         add_action('wpforms_process_complete', array($this, 'from_wpforms'), 10, 4);
         add_action('gform_after_submission', array($this, 'from_gravity'), 10, 2);
         add_action('fluentform/submission_inserted', array($this, 'from_fluent'), 10, 3);
         add_action('fluentform_submission_inserted', array($this, 'from_fluent'), 10, 3);
+        add_action('forminator_custom_form_submit_before_set_fields', array($this, 'from_forminator'), 10, 3);
+        add_action('elementor_pro/forms/new_record', array($this, 'from_elementor'), 10, 2);
     }
 
     public static function defaults()
@@ -97,12 +102,12 @@ final class Cadence_Leads_Plugin
         ?>
         <div class="wrap">
             <h1><?php esc_html_e('Cadence Lead Capture', 'cadence-leads'); ?></h1>
-            <p><?php esc_html_e('Paste the URL and secret key from Cadence → Setup Center → Lead Sources (or Capture). When someone submits a form on this site, the lead is created in Cadence automatically.', 'cadence-leads'); ?></p>
+            <p><?php esc_html_e('Paste the URL and secret key from Cadence → Setup Center → Lead Sources (or Capture). After this site is connected, any public form submission — page, pop-up, or widget — is sent to Cadence. The form builder does not matter.', 'cadence-leads'); ?></p>
             <ol>
                 <li><?php esc_html_e('In Cadence, connect this website and copy the ingest URL and secret key.', 'cadence-leads'); ?></li>
                 <li><?php esc_html_e('Paste them below and save.', 'cadence-leads'); ?></li>
-                <li><?php esc_html_e('Existing Contact Form 7, WPForms, Gravity Forms, or Fluent Forms submissions are sent automatically.', 'cadence-leads'); ?></li>
-                <li><?php esc_html_e('Or add this shortcode to any page:', 'cadence-leads'); ?> <code>[cadence_form]</code></li>
+                <li><?php esc_html_e('Every public form on this site is captured automatically. Login, search, comments, and checkout are ignored.', 'cadence-leads'); ?></li>
+                <li><?php esc_html_e('Optional shortcode if you want a Cadence form on a page:', 'cadence-leads'); ?> <code>[cadence_form]</code></li>
             </ol>
             <form method="post" action="options.php">
                 <?php settings_fields('cadence_leads'); ?>
@@ -139,8 +144,22 @@ final class Cadence_Leads_Plugin
         <?php
     }
 
-    public function front_styles()
+    public function front_assets()
     {
+        $s = self::settings();
+        if ($s['key'] !== '') {
+            wp_enqueue_script(
+                'cadence-leads-capture',
+                plugins_url('assets/capture.js', CADENCE_LEADS_FILE),
+                array(),
+                CADENCE_LEADS_VERSION,
+                true
+            );
+            wp_localize_script('cadence-leads-capture', 'CadenceLeads', array(
+                'ajax' => admin_url('admin-ajax.php'),
+                'nonce' => wp_create_nonce('cadence_leads_capture'),
+            ));
+        }
         if (!is_singular()) {
             return;
         }
@@ -286,6 +305,184 @@ final class Cadence_Leads_Plugin
         $this->send($this->map_flat($formData, 'Fluent Form'));
     }
 
+    public function from_forminator($entry, $form_id, $field_data_array)
+    {
+        $flat = array();
+        if (is_array($field_data_array)) {
+            foreach ($field_data_array as $field) {
+                if (!is_array($field)) {
+                    continue;
+                }
+                $name = isset($field['name']) ? (string) $field['name'] : '';
+                $type = isset($field['field_type']) ? (string) $field['field_type'] : '';
+                $val = $this->flatten_value(isset($field['value']) ? $field['value'] : '');
+                if ($name !== '') {
+                    $flat[$name] = $val;
+                }
+                if ($type !== '') {
+                    $flat[$type] = $val;
+                }
+            }
+        }
+        if (empty($flat) && isset($_POST) && is_array($_POST)) {
+            foreach ($_POST as $key => $val) {
+                if (!is_string($key) || !preg_match('/^(name|email|phone|text|textarea|message)-\d+/', $key)) {
+                    continue;
+                }
+                $flat[$key] = $this->flatten_value($val);
+            }
+        }
+        $title = 'Forminator';
+        $maybe = get_the_title((int) $form_id);
+        if (is_string($maybe) && $maybe !== '') {
+            $title = $maybe;
+        }
+        $this->send($this->map_flat($flat, $title));
+    }
+
+    public function from_elementor($record)
+    {
+        if (!is_object($record) || !method_exists($record, 'get')) {
+            return;
+        }
+        $raw = $record->get('fields');
+        $flat = array();
+        if (is_array($raw)) {
+            foreach ($raw as $field) {
+                if (!is_array($field)) {
+                    continue;
+                }
+                $val = isset($field['value']) ? $field['value'] : '';
+                if (isset($field['type'])) {
+                    $flat[$field['type']] = $val;
+                }
+                if (isset($field['id'])) {
+                    $flat[$field['id']] = $val;
+                }
+                if (isset($field['title'])) {
+                    $flat[strtolower((string) $field['title'])] = $val;
+                }
+            }
+        }
+        $this->send($this->map_flat($flat, 'Elementor'));
+    }
+
+    public function handle_generic_ajax()
+    {
+        if (!isset($_POST['nonce']) || !wp_verify_nonce(sanitize_text_field(wp_unslash($_POST['nonce'])), 'cadence_leads_capture')) {
+            wp_send_json_error(array('message' => 'invalid'), 403);
+        }
+        $this->send(array(
+            'name' => isset($_POST['name']) ? sanitize_text_field(wp_unslash($_POST['name'])) : '',
+            'email' => isset($_POST['email']) ? sanitize_email(wp_unslash($_POST['email'])) : '',
+            'phone' => isset($_POST['phone']) ? sanitize_text_field(wp_unslash($_POST['phone'])) : '',
+            'message' => isset($_POST['message']) ? sanitize_textarea_field(wp_unslash($_POST['message'])) : '',
+        ));
+        wp_send_json_success();
+    }
+
+    public function capture_front_post()
+    {
+        if (is_admin() || wp_doing_ajax() || (function_exists('wp_doing_cron') && wp_doing_cron())) {
+            return;
+        }
+        if (!isset($_SERVER['REQUEST_METHOD']) || strtoupper((string) $_SERVER['REQUEST_METHOD']) !== 'POST') {
+            return;
+        }
+        $lead = $this->extract_lead_from_request($_POST);
+        if ($lead) {
+            $this->send($lead);
+        }
+    }
+
+    private function extract_lead_from_request($data)
+    {
+        if (!is_array($data) || $this->looks_like_internal($data)) {
+            return null;
+        }
+        $flat = $this->flatten_post($data);
+        $mapped = $this->scan_guess($flat, $this->map_flat($flat, 'Website form'));
+        if ($mapped['name'] === '' && $mapped['email'] === '' && $mapped['phone'] === '') {
+            return null;
+        }
+        return $mapped;
+    }
+
+    private function flatten_post($data, $prefix = '')
+    {
+        $out = array();
+        foreach ($data as $key => $val) {
+            $name = $prefix === '' ? (string) $key : $prefix . '-' . $key;
+            if (is_array($val)) {
+                $out = array_merge($out, $this->flatten_post($val, $name));
+                continue;
+            }
+            $out[$name] = $val;
+        }
+        return $out;
+    }
+
+    private function looks_like_internal($data)
+    {
+        if (isset($data['pwd']) || isset($data['log']) || isset($data['user_pass'])) {
+            return true;
+        }
+        if (isset($data['comment_post_ID']) || isset($data['comment'])) {
+            return true;
+        }
+        if (isset($data['woocommerce-process-checkout-nonce']) || isset($data['payment_method']) || isset($data['add-to-cart'])) {
+            return true;
+        }
+        if (isset($data['card_number']) || isset($data['card-number']) || isset($data['cvc']) || isset($data['cvv'])) {
+            return true;
+        }
+        $action = isset($data['action']) ? (string) $data['action'] : '';
+        $skip = array(
+            'heartbeat',
+            'cadence_leads_submit',
+            'cadence_leads_capture',
+            'forminator_get_nonce',
+            'logged-in',
+            'query-attachments',
+            'save-widget',
+            'destroy-sessions',
+            'oembed-cache',
+        );
+        return in_array($action, $skip, true);
+    }
+
+    private function is_skip_key($key)
+    {
+        return (bool) preg_match('/password|passwd|\bpwd\b|card_number|card-number|\bcvv\b|\bcvc\b|nonce|_wpnonce|recaptcha|captcha|honeypot|^action$|form_id|page_id|render_id|current_url|consent|gdpr|woocommerce|user_pass|cookie/i', (string) $key);
+    }
+
+    private function scan_guess($flat, $mapped)
+    {
+        foreach ($flat as $key => $val) {
+            if ($this->is_skip_key($key)) {
+                continue;
+            }
+            $v = trim(wp_strip_all_tags($this->flatten_value($val)));
+            if ($v === '') {
+                continue;
+            }
+            $k = strtolower((string) $key);
+            if ($mapped['email'] === '' && is_email($v)) {
+                $mapped['email'] = $v;
+            }
+            if ($mapped['phone'] === '' && (strpos($k, 'phone') !== false || strpos($k, 'mobile') !== false || strpos($k, 'tel') !== false)) {
+                $mapped['phone'] = $v;
+            }
+            if ($mapped['name'] === '' && preg_match('/(^|[-_])name($|[-_\d])/', $k) && strpos($k, 'user') === false && strpos($k, 'file') === false) {
+                $mapped['name'] = $v;
+            }
+            if ($mapped['message'] === '' && (strpos($k, 'message') !== false || strpos($k, 'textarea') !== false || preg_match('/^text-\d+$/', $k))) {
+                $mapped['message'] = $v;
+            }
+        }
+        return $mapped;
+    }
+
     private function map_flat($data, $fallback_form)
     {
         $name = $this->pick($data, array('name', 'your-name', 'full-name', 'fullname', 'your-first-name', 'first-name', 'first_name'));
@@ -297,7 +494,7 @@ final class Cadence_Leads_Plugin
             'name' => $name,
             'email' => $this->pick($data, array('email', 'your-email', 'e-mail')),
             'phone' => $this->pick($data, array('phone', 'your-phone', 'tel', 'your-tel', 'mobile', 'your-mobile')),
-            'message' => $this->pick($data, array('message', 'your-message', 'textarea', 'comments', 'your-subject')),
+            'message' => $this->pick($data, array('message', 'your-message', 'textarea', 'comments', 'your-subject', 'text')),
             'form_title' => $fallback_form,
         );
     }
@@ -308,28 +505,68 @@ final class Cadence_Leads_Plugin
             if (!isset($data[$key])) {
                 continue;
             }
-            $val = $data[$key];
-            if (is_array($val)) {
-                $val = reset($val);
-            }
-            $val = trim(wp_strip_all_tags((string) $val));
+            $val = $this->flatten_value($data[$key]);
+            $val = trim(wp_strip_all_tags($val));
             if ($val !== '') {
                 return $val;
+            }
+        }
+        foreach ($keys as $key) {
+            foreach ($data as $posted_key => $posted_val) {
+                if (!is_string($posted_key) || !preg_match('/^' . preg_quote($key, '/') . '-\d+$/', $posted_key)) {
+                    continue;
+                }
+                $val = trim(wp_strip_all_tags($this->flatten_value($posted_val)));
+                if ($val !== '') {
+                    return $val;
+                }
             }
         }
         return '';
     }
 
+    private function flatten_value($val)
+    {
+        if (!is_array($val)) {
+            return is_scalar($val) ? trim((string) $val) : '';
+        }
+        if (isset($val['first-name']) || isset($val['last-name'])) {
+            return trim((isset($val['first-name']) ? $val['first-name'] : '') . ' ' . (isset($val['last-name']) ? $val['last-name'] : ''));
+        }
+        $parts = array();
+        foreach ($val as $item) {
+            if (is_scalar($item) && trim((string) $item) !== '') {
+                $parts[] = trim((string) $item);
+            }
+        }
+        return implode(' ', $parts);
+    }
+
     private function send($lead)
     {
         $s = self::settings();
-        if ($s['key'] === '' || empty($lead['name'])) {
+        if ($s['key'] === '') {
             return false;
         }
+        $name = isset($lead['name']) ? trim((string) $lead['name']) : '';
+        if ($name === '') {
+            $email = isset($lead['email']) ? trim((string) $lead['email']) : '';
+            $phone = isset($lead['phone']) ? trim((string) $lead['phone']) : '';
+            $name = $email !== '' ? $email : $phone;
+        }
+        if ($name === '') {
+            return false;
+        }
+        $email = isset($lead['email']) ? trim((string) $lead['email']) : '';
+        $phone = isset($lead['phone']) ? trim((string) $lead['phone']) : '';
+        $dedupe = 'cadence_leads_' . md5(strtolower($name . '|' . $email . '|' . $phone));
+        if (get_transient($dedupe)) {
+            return true;
+        }
         $body = array(
-            'name' => $lead['name'],
-            'email' => isset($lead['email']) ? $lead['email'] : '',
-            'phone' => isset($lead['phone']) ? $lead['phone'] : '',
+            'name' => $name,
+            'email' => $email !== '' ? $email : (isset($lead['email']) ? $lead['email'] : ''),
+            'phone' => $phone !== '' ? $phone : (isset($lead['phone']) ? $lead['phone'] : ''),
             'message' => isset($lead['message']) ? $lead['message'] : '',
             'form' => $s['form'] !== '' ? $s['form'] : 'Contact form',
         );
@@ -351,6 +588,10 @@ final class Cadence_Leads_Plugin
             return false;
         }
         $code = (int) wp_remote_retrieve_response_code($res);
-        return $code >= 200 && $code < 300;
+        $ok = ($code >= 200 && $code < 300) || $code === 409;
+        if ($ok) {
+            set_transient($dedupe, 1, 3 * MINUTE_IN_SECONDS);
+        }
+        return $ok;
     }
 }

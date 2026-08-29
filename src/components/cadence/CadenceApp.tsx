@@ -1466,7 +1466,7 @@ function WebsitesView({ onToast }: { onToast: (msg: string, icon?: string, color
           Add each website that should send form submissions into this workspace. After you save, copy the connection details and send them to the person who built the form. You do not need to write any code.
         </p>
         <p style={{ fontSize: 12.5, color: "var(--fg-2)", lineHeight: 1.55, margin: "0 0 14px" }}>
-          WordPress: <a href="/cadence-leads.zip" download style={{ color: "var(--primary)", fontWeight: 600 }}>download the Cadence plugin</a>, install it, then paste the URL and secret key under Settings → Cadence Leads. Custom website: send a POST with name, email, phone, and message. The key — not an organization id — is what connects the form to this workspace.
+          WordPress: <a href="/cadence-leads.zip" download style={{ color: "var(--primary)", fontWeight: 600 }}>download the Cadence plugin</a>, install it, then paste the URL and secret key under Settings → Cadence Leads. After that, any public form on the site is captured. Custom website: send a POST with name, email, phone, and message. The key — not an organization id — is what connects the form to this workspace.
         </p>
         <label style={lbl}>What do you call this website?</label>
         <input value={name} onChange={(e) => setName(e.target.value)} placeholder="Avonix website" style={inp} />
