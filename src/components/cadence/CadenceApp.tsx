@@ -4,7 +4,7 @@ import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "rea
 import { api, ApiError, EMAP, fmtDate, fmtDateTime, initials, money, rel, statusBg } from "@/lib/client";
 import { ImportWizard, SetupCenter, setupIncompleteCount, type SetupTab } from "./SetupCenter";
 
-type Screen = "login" | "dashboard" | "leads" | "lead" | "queue" | "perf" | "reports" | "config" | "websites" | "roles" | "audit" | "setup" | "import";
+type Screen = "boot" | "login" | "dashboard" | "leads" | "lead" | "queue" | "perf" | "reports" | "config" | "websites" | "roles" | "audit" | "setup" | "import";
 type Modal = "followup" | "convert" | "assign" | "close" | "newlead" | "appointment" | "dup" | "edit" | "config" | "invite" | "bulk" | null;
 
 type Staff = { id: string; name: string; email: string; role: string; roleKey: string; color: string; status: string; leads: number };
@@ -63,6 +63,17 @@ const FUNNEL_COLORS = ["var(--st-new)","var(--st-contacted)","var(--st-intereste
 const PR: Record<string, string> = { Urgent: "var(--pr-urgent)", High: "var(--pr-high)", Normal: "var(--pr-normal)", Low: "var(--pr-low)" };
 const PAGE_SIZE = 9;
 const MONO = "var(--font-plex-mono), 'IBM Plex Mono', ui-monospace, monospace";
+const SCREEN_KEY = "cadence_screen";
+const APP_SCREENS: Screen[] = ["dashboard", "leads", "lead", "queue", "perf", "reports", "config", "websites", "roles", "audit", "setup", "import"];
+function readSavedScreen(): Screen | null {
+  try {
+    const s = sessionStorage.getItem(SCREEN_KEY);
+    if (s && (APP_SCREENS as string[]).includes(s)) return s as Screen;
+  } catch {
+    /* ignore */
+  }
+  return null;
+}
 const emptyFilters = { status: "", staff: "", category: "", source: "", flag: "", priority: "", date: "", cfId: "", cfValue: "" };
 function toLocalInput(iso?: string | null) {
   if (!iso) return "";
@@ -77,7 +88,7 @@ const ROLE_COLS = ["Owner", "Manager", "Agent", "Viewer"];
 
 export default function CadenceApp() {
   const [theme, setTheme] = useState<"light" | "dark">("light");
-  const [screen, setScreen] = useState<Screen>("login");
+  const [screen, setScreen] = useState<Screen>("boot");
   const [boot, setBoot] = useState<Bootstrap | null>(null);
   const [dash, setDash] = useState<Dash | null>(null);
   const [queue, setQueue] = useState<{ overdue: LeadRow[]; today: LeadRow[]; upcoming: LeadRow[]; completed: LeadRow[] } | null>(null);
@@ -161,6 +172,11 @@ export default function CadenceApp() {
   }, []);
 
   useEffect(() => {
+    if (screen === "login" || screen === "boot") return;
+    try { sessionStorage.setItem(SCREEN_KEY, screen); } catch { /* ignore */ }
+  }, [screen]);
+
+  useEffect(() => {
     const t = window.setTimeout(() => { setDebounced(search); setPage(1); }, 300);
     return () => window.clearTimeout(t);
   }, [search]);
@@ -175,10 +191,12 @@ export default function CadenceApp() {
   }, []);
 
   useEffect(() => {
+    let cancelled = false;
     (async () => {
       try {
         await api("/api/auth/me");
         const b = await loadBoot();
+        if (cancelled) return;
         const incomplete = !b.org.setupCompletedAt && (b.me.roleKey === "owner" || b.me.permissions?.includes("settings.manage"));
         const sp = new URLSearchParams(window.location.search);
         if (sp.get("setup") === "sources") {
@@ -188,15 +206,22 @@ export default function CadenceApp() {
           else if (sp.get("oauth") === "error") showToast(sp.get("reason") || "Could not connect", "ph ph-warning", "var(--st-overdue)");
           window.history.replaceState({}, "", window.location.pathname);
         } else {
-          setScreen(incomplete && !b.demoMode ? "setup" : "dashboard");
+          const saved = readSavedScreen();
+          setScreen((cur) => {
+            if (cur !== "boot" && cur !== "login") return cur;
+            if (saved) return saved;
+            return incomplete && !b.demoMode ? "setup" : "dashboard";
+          });
         }
         await Promise.all([loadDash(), loadNotifs()]);
-        void b;
       } catch {
-        setScreen("login");
+        if (!cancelled) setScreen((cur) => (cur === "boot" || cur === "login" ? "login" : cur));
       }
     })();
-  }, [loadBoot, loadDash, loadNotifs]);
+    return () => { cancelled = true; };
+    // Restore session once on mount. Do not bounce a logged-in screen back to login/dashboard.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   useEffect(() => { if (screen === "leads") loadLeads().catch(() => setError("Could not load leads")); }, [screen, loadLeads]);
   useEffect(() => { if (screen === "queue") loadQueue().catch(() => setError("Could not load queue")); }, [screen, loadQueue]);
@@ -212,7 +237,7 @@ export default function CadenceApp() {
   }, [screen]);
 
   useEffect(() => {
-    const id = window.setInterval(() => { if (screen !== "login") loadNotifs().catch(() => {}); }, 30000);
+    const id = window.setInterval(() => { if (screen !== "login" && screen !== "boot") loadNotifs().catch(() => {}); }, 30000);
     return () => window.clearInterval(id);
   }, [screen, loadNotifs]);
 
@@ -273,6 +298,7 @@ export default function CadenceApp() {
   }
 
   async function logout() {
+    try { sessionStorage.removeItem(SCREEN_KEY); } catch { /* ignore */ }
     await api("/api/auth/logout", { method: "POST" });
     setBoot(null); setDash(null); setScreen("login");
   }
@@ -357,6 +383,17 @@ export default function CadenceApp() {
     ];
     return demo;
   }, []);
+
+  if (screen === "boot") {
+    return (
+      <div data-theme={theme} style={{ minHeight: "100vh", background: "var(--bg)", color: "var(--fg)", display: "grid", placeItems: "center" }}>
+        <div style={{ display: "flex", alignItems: "center", gap: 10, fontWeight: 700, fontSize: 18 }}>
+          <span style={{ width: 30, height: 30, borderRadius: 8, background: "var(--primary)", color: "#fff", display: "grid", placeItems: "center" }}><i className="ph-bold ph-pulse" style={{ fontSize: 18 }} /></span>
+          Cadence
+        </div>
+      </div>
+    );
+  }
 
   if (screen === "login") {
     return (
@@ -644,7 +681,7 @@ export default function CadenceApp() {
               />
             )}
             {screen === "import" && has("leads.create") && <ImportWizard boot={boot || undefined} onToast={showToast} onGoLeads={() => go("leads")} />}
-            {screen === "config" && boot && <ConfigView boot={boot} onToggle={async (id, active, kind) => { await api("/api/settings", { method: "PUT", body: JSON.stringify({ id, kind: kind || "category", active }) }); await loadBoot(); }} onAdd={() => openModal("config")} onSaveOrg={async (data) => { await api("/api/settings", { method: "PATCH", body: JSON.stringify(data) }); await loadBoot(); showToast("Settings saved"); }} />}
+            {screen === "config" && boot && <ConfigView boot={boot} onToggle={async (id, active, kind) => { await api("/api/settings", { method: "PUT", body: JSON.stringify({ id, kind: kind || "category", active }) }); await loadBoot(); }} onAdd={() => openModal("config")} onSaveOrg={async (data) => { try { await api("/api/settings", { method: "PATCH", body: JSON.stringify(data) }); await loadBoot(); showToast("Settings saved"); } catch (e) { showToast((e as Error).message, "ph ph-warning", "var(--st-overdue)"); } }} />}
             {screen === "roles" && boot && <RolesView boot={boot} roles={roleMatrix} onInvite={() => openModal("invite")} onToggleStaff={async (id, action) => { await api("/api/staff", { method: "PATCH", body: JSON.stringify({ staffId: id, action, strategy: "manager" }) }); await loadBoot(); }} onToast={showToast} onPerm={async (roleId, permissionKey, enabled) => { setRoleMatrix(await api("/api/roles", { method: "PATCH", body: JSON.stringify({ roleId, permissionKey, enabled }) })); }} />}
             {screen === "audit" && <AuditView items={audit} />}
           </main>
@@ -1545,13 +1582,13 @@ function ConfigView({ boot, onToggle, onAdd, onSaveOrg }: {
   return (
     <div style={{ animation: "fadeIn .3s", display: "grid", gridTemplateColumns: "1fr 1fr", gap: 16 }}>
       <div style={{ ...card, overflow: "hidden" }}>
-        <div style={{ padding: "14px 16px", borderBottom: "1px solid var(--border)", display: "flex", alignItems: "center" }}><span style={{ fontWeight: 600, fontSize: 13.5 }}>Lead Categories</span><button onClick={onAdd} style={{ marginLeft: "auto", fontSize: 11.5, color: "var(--primary)", border: "none", background: "none", cursor: "pointer", fontFamily: "inherit", fontWeight: 600 }}>+ Add</button></div>
+        <div style={{ padding: "14px 16px", borderBottom: "1px solid var(--border)", display: "flex", alignItems: "center" }}><span style={{ fontWeight: 600, fontSize: 13.5 }}>Lead Categories</span><button type="button" onClick={onAdd} style={{ marginLeft: "auto", fontSize: 11.5, color: "var(--primary)", border: "none", background: "none", cursor: "pointer", fontFamily: "inherit", fontWeight: 600 }}>+ Add</button></div>
         {boot.categories.map((c) => (
           <div key={c.id} style={{ display: "flex", alignItems: "center", gap: 11, padding: "11px 16px", borderBottom: "1px solid var(--border)" }}>
             <i className="ph ph-dots-six-vertical" style={{ color: "var(--fg-3)", cursor: "grab" }} />
             <span style={{ width: 12, height: 12, borderRadius: 4, background: c.color }} />
             <div style={{ flex: 1 }}><div style={{ fontSize: 12.5, fontWeight: 500 }}>{c.name}</div><div style={{ fontSize: 10.5, color: "var(--fg-3)" }}>{c.websiteName} · {c.count || 0} leads</div></div>
-            <button onClick={() => onToggle(c.id, !c.active, "category")} style={{ width: 38, height: 22, borderRadius: 20, border: "none", cursor: "pointer", position: "relative", background: c.active ? "var(--primary)" : "var(--border-2)", transition: ".15s" }}><span style={{ position: "absolute", top: 2, left: c.active ? 18 : 2, width: 18, height: 18, borderRadius: "50%", background: "#fff", transition: ".15s" }} /></button>
+            <button type="button" onClick={() => onToggle(c.id, !c.active, "category")} style={{ width: 38, height: 22, borderRadius: 20, border: "none", cursor: "pointer", position: "relative", background: c.active ? "var(--primary)" : "var(--border-2)", transition: ".15s" }}><span style={{ position: "absolute", top: 2, left: c.active ? 18 : 2, width: 18, height: 18, borderRadius: "50%", background: "#fff", transition: ".15s" }} /></button>
           </div>
         ))}
       </div>
@@ -1574,6 +1611,7 @@ function ConfigView({ boot, onToggle, onAdd, onSaveOrg }: {
         ))}
       </div>
       <div style={{ ...card, padding: 16 }}>
+        <form onSubmit={(e) => { e.preventDefault(); onSaveOrg({ timezone: tz, maxFollowUps: Number(maxFu), followUpClosePolicy: policy }); }}>
         <div style={{ fontWeight: 600, fontSize: 13.5, marginBottom: 12 }}>Follow-up rules</div>
         <label style={lbl}>Organization timezone</label>
         <input value={tz} onChange={(e) => setTz(e.target.value)} style={inp} />
@@ -1585,8 +1623,9 @@ function ConfigView({ boot, onToggle, onAdd, onSaveOrg }: {
             <option value="manager">Require manager confirmation</option>
           </select>
         </div>
-        <button onClick={() => onSaveOrg({ timezone: tz, maxFollowUps: Number(maxFu), followUpClosePolicy: policy })} className="cd-primary" style={{ marginTop: 14, padding: "8px 13px", border: "none", borderRadius: 8, background: "var(--primary)", color: "var(--primary-fg)", cursor: "pointer", fontFamily: "inherit", fontSize: 12, fontWeight: 600 }}>Save rules</button>
+        <button type="submit" className="cd-primary" style={{ marginTop: 14, padding: "8px 13px", border: "none", borderRadius: 8, background: "var(--primary)", color: "var(--primary-fg)", cursor: "pointer", fontFamily: "inherit", fontSize: 12, fontWeight: 600 }}>Save rules</button>
         <div style={{ fontSize: 11, color: "var(--fg-3)", marginTop: 10 }}>Contact methods: {boot.contactMethods.map((m) => m.name).join(" · ")}</div>
+        </form>
       </div>
     </div>
   );

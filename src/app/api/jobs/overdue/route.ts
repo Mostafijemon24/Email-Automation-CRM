@@ -16,7 +16,7 @@ export async function POST(req: NextRequest) {
       if (header !== secret) throw errors.unauthorized("Invalid cron secret");
       return json(await generateOverdueNotifications());
     }
-    const user = await loadSession();
+    const user = await loadSession(req);
     if (!user || !can(user, "settings.manage")) throw errors.unauthorized("CRON_SECRET is not configured");
     return json(await generateOverdueNotifications(user.organizationId));
   } catch (e) {

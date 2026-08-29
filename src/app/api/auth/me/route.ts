@@ -1,8 +1,9 @@
+import { NextRequest } from "next/server";
 import { loadSession } from "@/lib/auth";
 import { json } from "@/lib/http";
 
-export async function GET() {
-  const user = await loadSession();
+export async function GET(req: NextRequest) {
+  const user = await loadSession(req);
   if (!user) return json({ user: null }, 401);
   return json({
     user: {

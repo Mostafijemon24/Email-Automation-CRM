@@ -178,7 +178,13 @@ function BusinessPanel({ boot, onToast, onReload }: { boot: SetupBoot; onToast: 
     }
   }
   return (
-    <div style={{ ...card, padding: 24, width: "100%" }}>
+    <form
+      onSubmit={(e) => {
+        e.preventDefault();
+        void save({ name, businessType: type, timezone: tz, currency });
+      }}
+      style={{ ...card, padding: 24, width: "100%" }}
+    >
       <div style={{ fontWeight: 700, fontSize: 15, marginBottom: 4 }}>Business profile</div>
       <div style={{ fontSize: 12, color: "var(--fg-3)", marginBottom: 22 }}>This is how your workspace is labeled across Cadence. Terminology is configurable — the CRM is not tied to any single industry.</div>
       <div className="cd-setup-business" style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 16 }}>
@@ -209,7 +215,7 @@ function BusinessPanel({ boot, onToast, onReload }: { boot: SetupBoot; onToast: 
           </select>
         </div>
       </div>
-    </div>
+    </form>
   );
 }
 
