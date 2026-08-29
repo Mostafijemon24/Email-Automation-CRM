@@ -106,16 +106,27 @@ export function SetupCenter({
   const done = cl.filter((c) => c.done).length;
   const pct = Math.round((done / cl.length) * 100);
 
+  function selectTab(id: SetupTab) {
+    const main = document.querySelector("main.cd-scroll") as HTMLElement | null;
+    const y = main?.scrollTop ?? 0;
+    setTab(id);
+    requestAnimationFrame(() => {
+      if (!main) return;
+      main.scrollTop = Math.min(y, Math.max(0, main.scrollHeight - main.clientHeight));
+    });
+  }
+
   return (
-    <div className="cd-setup-grid" style={{ animation: "fadeIn .3s", display: "grid", gridTemplateColumns: "210px 1fr", gap: 18, alignItems: "start" }}>
-      <div style={{ ...card, padding: 8, position: "sticky", top: 76 }}>
+    <div className="cd-setup-grid" style={{ animation: "fadeIn .3s", display: "grid", gridTemplateColumns: "210px 1fr", gap: 18, alignItems: "start", overflowAnchor: "none" }}>
+      <div style={{ ...card, padding: 8, position: "sticky", top: 0 }}>
         {TABS.map((t) => {
           const active = tab === t.id;
           return (
             <button
               key={t.id}
               type="button"
-              onClick={() => setTab(t.id)}
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={() => selectTab(t.id)}
               style={{
                 display: "flex", alignItems: "center", gap: 10, width: "100%", padding: "9px 11px", marginBottom: 1,
                 border: "none", borderRadius: 8, cursor: "pointer", fontFamily: "inherit", fontSize: 12.5, textAlign: "left",
@@ -147,7 +158,7 @@ export function SetupCenter({
                   <div style={{ fontSize: 13, fontWeight: 600 }}>{c.label}</div>
                   <div style={{ fontSize: 11.5, color: "var(--fg-3)" }}>{c.desc}</div>
                 </div>
-                <button type="button" onClick={() => setTab(c.tab)} style={{ padding: "6px 13px", border: "1px solid var(--border-2)", borderRadius: 8, background: "var(--surface-2)", color: "var(--fg)", fontSize: 12, fontWeight: 500, cursor: "pointer", fontFamily: "inherit" }}>{c.done ? "Review" : "Set up"}</button>
+                <button type="button" onMouseDown={(e) => e.preventDefault()} onClick={() => selectTab(c.tab)} style={{ padding: "6px 13px", border: "1px solid var(--border-2)", borderRadius: 8, background: "var(--surface-2)", color: "var(--fg)", fontSize: 12, fontWeight: 500, cursor: "pointer", fontFamily: "inherit" }}>{c.done ? "Review" : "Set up"}</button>
               </div>
             ))}
           </div>
@@ -179,6 +190,7 @@ function BusinessPanel({ boot, onToast, onReload }: { boot: SetupBoot; onToast: 
   }
   return (
     <form
+      autoComplete="off"
       onSubmit={(e) => {
         e.preventDefault();
         void save({ name, businessType: type, timezone: tz, currency });
@@ -190,7 +202,7 @@ function BusinessPanel({ boot, onToast, onReload }: { boot: SetupBoot; onToast: 
       <div className="cd-setup-business" style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 16 }}>
         <div>
           <label style={{ fontSize: 11.5, fontWeight: 600, color: "var(--fg-2)" }}>Business name</label>
-          <input value={name} onChange={(e) => setName(e.target.value)} onBlur={() => void save({ name })} style={inp} />
+          <input autoComplete="organization" value={name} onChange={(e) => setName(e.target.value)} onBlur={() => void save({ name })} style={inp} />
         </div>
         <div>
           <label style={{ fontSize: 11.5, fontWeight: 600, color: "var(--fg-2)" }}>Business type</label>
