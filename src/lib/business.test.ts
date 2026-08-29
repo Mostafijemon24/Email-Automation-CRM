@@ -8,6 +8,7 @@ import { normalizeWebsiteDomain } from "./website-domain";
 import { parseCsv, sanitizeCsvCell, suggestMapping } from "./csv";
 import { passwordIssues, passwordScore } from "./password-policy";
 import { generateOtpCode, hashOtp, otpMatches } from "./otp";
+import { resolveCategoryMatch } from "./ingest-category";
 
 describe("status machine", () => {
   it("allows New → Contacted → Interested → Appointment → Converted", () => {
@@ -142,5 +143,32 @@ describe("otp hashing", () => {
     expect(otpMatches("owner@example.com", code, h)).toBe(true);
     expect(otpMatches("owner@example.com", "000000", h)).toBe(false);
     process.env.AUTH_SECRET = prev;
+  });
+});
+
+describe("ingest category match", () => {
+  const cats = [
+    { id: "1", name: "Dental Implants", websiteName: "BrightSmile Dental", active: true },
+    { id: "2", name: "Logo Design Memphis", websiteName: "Logo Design Memphis", active: true },
+  ];
+
+  it("matches the requested category case-insensitively", () => {
+    expect(resolveCategoryMatch(cats, "logo design memphis", "Logo Design Memphis").existing?.id).toBe("2");
+  });
+
+  it("creates the requested name instead of falling back to Dental Implants", () => {
+    const r = resolveCategoryMatch(cats, "Logo Design", "Logo Design Memphis");
+    expect(r.existing).toBeNull();
+    expect(r.createName).toBe("Logo Design");
+  });
+
+  it("uses the website-linked category when none is requested", () => {
+    expect(resolveCategoryMatch(cats, "", "Logo Design Memphis").existing?.id).toBe("2");
+  });
+
+  it("leaves the lead uncategorized rather than picking an unrelated default", () => {
+    const r = resolveCategoryMatch(cats, undefined, "Unknown Site");
+    expect(r.existing).toBeNull();
+    expect(r.createName).toBeNull();
   });
 });

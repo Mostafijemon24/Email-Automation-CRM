@@ -118,6 +118,7 @@ input::-webkit-strong-password-auto-fill-button {
 .cd-ghost:hover { color: var(--fg) !important; }
 .cd-sidebtn:hover { border-color: var(--primary) !important; }
 .cd-callbtn:hover { border-color: var(--st-converted) !important; }
+.cd-emailbtn:hover { border-color: var(--st-new) !important; }
 .cd-closebtn:hover { border-color: var(--st-overdue) !important; }
 .cd-convert:hover { filter: brightness(1.05); }
 .cd-arrow:hover { color: var(--primary) !important; }

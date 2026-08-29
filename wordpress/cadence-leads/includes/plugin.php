@@ -135,7 +135,10 @@ final class Cadence_Leads_Plugin
                     </tr>
                     <tr>
                         <th scope="row"><label for="cadence_leads_category"><?php esc_html_e('Category (optional)', 'cadence-leads'); ?></label></th>
-                        <td><input class="regular-text" id="cadence_leads_category" name="cadence_leads_settings[category]" type="text" value="<?php echo esc_attr($s['category']); ?>"></td>
+                        <td>
+                            <input class="regular-text" id="cadence_leads_category" name="cadence_leads_settings[category]" type="text" value="<?php echo esc_attr($s['category']); ?>" placeholder="<?php esc_attr_e('Logo Design', 'cadence-leads'); ?>">
+                            <p class="description"><?php esc_html_e('Must match a Cadence category name. If it does not exist yet, Cadence will create it. Leave blank to use the category linked to this website.', 'cadence-leads'); ?></p>
+                        </td>
                     </tr>
                 </table>
                 <?php submit_button(); ?>
