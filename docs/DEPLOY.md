@@ -123,6 +123,16 @@ systemctl reload httpd
 
 ---
 
+## ৬) WordPress প্লাগিন
+
+জিপ: `public/cadence-leads.zip` (সোর্স: `wordpress/cadence-leads/`)  
+ডাউনলোড: https://email.avonixai.com/cadence-leads.zip
+
+সাইটে: **Plugins → Upload** → Activate → **Settings → Cadence Leads** → Cadence থেকে URL ও secret key পেস্ট।  
+Contact Form 7 / WPForms / Gravity Forms / Fluent Forms অটো; অথবা শর্টকোড `[cadence_form]`।
+
+---
+
 ## সমস্যা হলে
 
 | লক্ষণ | কী করবেন |

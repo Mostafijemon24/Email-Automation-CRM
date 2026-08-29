@@ -464,6 +464,10 @@ function CapturePanel({ boot, onToast, onReload, compact }: {
       <div style={{ fontSize: 12, color: "var(--fg-3)", marginBottom: 16, lineHeight: 1.6 }}>
         <strong>Source</strong> is the campaign or channel (Google Ads, Referral, Facebook). <strong>Capture</strong> is the form that delivers the lead. Pick which source each website should stamp on new leads. If the form also sends a <span style={{ fontFamily: MONO, fontSize: 11 }}>source</span> field, that name wins.
       </div>
+      <div style={{ display: "flex", flexWrap: "wrap", gap: 8, marginBottom: 16 }}>
+        <a href="/cadence-leads.zip" download style={{ padding: "8px 13px", borderRadius: 8, background: "var(--primary)", color: "var(--primary-fg)", fontWeight: 600, fontSize: 12.5, textDecoration: "none" }}>Download WordPress plugin</a>
+        <span style={{ fontSize: 12, color: "var(--fg-2)", alignSelf: "center" }}>Install on the site → Settings → Cadence Leads → paste this URL and key.</span>
+      </div>
       <div className="cd-setup-business" style={{ display: "grid", gridTemplateColumns: "1.2fr 1fr 1fr 140px auto", gap: 10, alignItems: "end", marginBottom: 18 }}>
         <div>
           <label style={{ fontSize: 11.5, fontWeight: 600, color: "var(--fg-2)" }}>Website name</label>
