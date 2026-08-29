@@ -15,6 +15,7 @@ export async function POST(req: NextRequest) {
         name: z.string().min(1).max(120),
         domain: z.string().max(200).optional(),
         formName: z.string().max(120).optional(),
+        sourceId: z.string().nullable().optional(),
       })
       .parse(await readJson(req));
     return json(await createWebsite(user, body), 201);

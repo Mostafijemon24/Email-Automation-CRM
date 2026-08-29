@@ -12,6 +12,7 @@ export async function PATCH(req: NextRequest, ctx: { params: Promise<{ id: strin
         name: z.string().min(1).max(120).optional(),
         domain: z.string().max(200).optional(),
         status: z.enum(["active", "paused"]).optional(),
+        sourceId: z.string().nullable().optional(),
         rotateKey: z.boolean().optional(),
       })
       .parse(await readJson(req));

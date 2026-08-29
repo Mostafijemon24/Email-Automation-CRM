@@ -12,7 +12,7 @@ export type SetupBoot = {
   sources: { id: string; name: string; type?: string; description?: string; active?: boolean; count?: number }[];
   staff: { id: string; name: string; email: string; role: string; roleKey: string; color: string; status: string; leads: number }[];
   assignmentRules?: { id: string; categoryId: string; sourceId: string | null; staffId: string }[];
-  websites?: { id: string }[];
+  websites?: { id: string; name?: string; domain?: string; status?: string; sourceId?: string | null; forms?: { id: string; name: string }[] }[];
   testLeadDone?: boolean;
 };
 
@@ -32,6 +32,7 @@ const TABS: { id: SetupTab; label: string; icon: string }[] = [
   { id: "categories", label: "Categories", icon: "ph-squares-four" },
   { id: "sources", label: "Lead Sources", icon: "ph-broadcast" },
   { id: "rules", label: "Assignment Rules", icon: "ph-flow-arrow" },
+  { id: "capture", label: "Capture", icon: "ph-plugs-connected" },
   { id: "import", label: "Import Leads", icon: "ph-upload-simple" },
 ];
 const SAMPLE_CSV = [
@@ -77,7 +78,7 @@ export function setupChecklist(boot: SetupBoot) {
     { key: "categories", label: "Lead categories", done: activeCats.length > 0, tab: "categories" as SetupTab, desc: "The services or inquiry types you offer." },
     { key: "sources", label: "Lead sources", done: activeSources.length > 0, tab: "sources" as SetupTab, desc: "Where your leads come from." },
     { key: "rules", label: "Assignment rules", done: hasRules, tab: "rules" as SetupTab, desc: "Route each category to the right person." },
-    { key: "capture", label: "Connect lead capture", done: (boot.websites?.length || 0) > 0, tab: "capture" as SetupTab, desc: "Connect a website form (coming next)." },
+    { key: "capture", label: "Connect lead capture", done: (boot.websites?.length || 0) > 0, tab: "capture" as SetupTab, desc: "Point a website form at a lead source." },
     { key: "test", label: "Send a test lead", done: Boolean(boot.testLeadDone), tab: "rules" as SetupTab, desc: "Confirm routing works end to end." },
   ];
 }
@@ -159,13 +160,7 @@ export function SetupCenter({
         {tab === "sources" && <SourcesPanel boot={boot} onToast={onToast} onReload={onReload} />}
         {tab === "rules" && <RulesPanel boot={boot} testDone={testDone} onTestDone={() => setTestDone(true)} onToast={onToast} onReload={onReload} />}
         {tab === "import" && <ImportWizard boot={boot} onToast={onToast} onGoLeads={() => onGo("leads")} />}
-        {tab === "capture" && (
-          <div style={{ ...card, padding: 20, maxWidth: 560 }}>
-            <div style={{ fontWeight: 700, fontSize: 15, marginBottom: 4 }}>Connect lead capture</div>
-            <div style={{ fontSize: 12, color: "var(--fg-3)", marginBottom: 16, lineHeight: 1.55 }}>When someone submits a form on your website, the lead lands in Cadence automatically. No code required for the rest of the team.</div>
-            <button type="button" onClick={() => onGo("websites")} style={{ padding: "9px 16px", border: "none", borderRadius: 9, background: "var(--primary)", color: "var(--primary-fg)", fontWeight: 600, fontSize: 12.5, cursor: "pointer", fontFamily: "inherit" }}>Connect a website</button>
-          </div>
-        )}
+        {tab === "capture" && <CapturePanel boot={boot} onToast={onToast} onReload={onReload} />}
       </div>
     </div>
   );
@@ -185,27 +180,35 @@ function BusinessPanel({ boot, onToast, onReload }: { boot: SetupBoot; onToast: 
     }
   }
   return (
-    <div style={{ ...card, padding: 20, maxWidth: 520 }}>
+    <div style={{ ...card, padding: 24, width: "100%" }}>
       <div style={{ fontWeight: 700, fontSize: 15, marginBottom: 4 }}>Business profile</div>
-      <div style={{ fontSize: 12, color: "var(--fg-3)", marginBottom: 18 }}>This is how your workspace is labeled across Cadence. Terminology is configurable — the CRM is not tied to any single industry.</div>
-      <div style={{ display: "grid", gap: 14 }}>
+      <div style={{ fontSize: 12, color: "var(--fg-3)", marginBottom: 22 }}>This is how your workspace is labeled across Cadence. Terminology is configurable — the CRM is not tied to any single industry.</div>
+      <div className="cd-setup-business" style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 16 }}>
         <div>
           <label style={{ fontSize: 11.5, fontWeight: 600, color: "var(--fg-2)" }}>Business name</label>
           <input value={name} onChange={(e) => setName(e.target.value)} onBlur={() => void save({ name })} style={inp} />
         </div>
         <div>
           <label style={{ fontSize: 11.5, fontWeight: 600, color: "var(--fg-2)" }}>Business type</label>
-          <input value={type} onChange={(e) => setType(e.target.value)} onBlur={() => void save({ businessType: type })} style={inp} />
+          <select value={type} onChange={(e) => { setType(e.target.value); void save({ businessType: e.target.value }); }} style={{ ...inp, cursor: "pointer" }}>
+            {Array.from(new Set([type, "multi", "Dental", "Medical", "Healthcare", "Mental Health", "Spa", "Beauty", "Legal", "Home Services", "Real Estate", "Marketing Agency", "Consulting", "Other"].filter(Boolean))).map((t) => (
+              <option key={t} value={t}>{t === "multi" ? "Multi-vertical" : t}</option>
+            ))}
+          </select>
         </div>
-        <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12 }}>
-          <div>
-            <label style={{ fontSize: 11.5, fontWeight: 600, color: "var(--fg-2)" }}>Timezone</label>
-            <input value={tz} onChange={(e) => setTz(e.target.value)} onBlur={() => void save({ timezone: tz })} style={inp} />
-          </div>
-          <div>
-            <label style={{ fontSize: 11.5, fontWeight: 600, color: "var(--fg-2)" }}>Currency</label>
-            <input value={currency} onChange={(e) => setCurrency(e.target.value)} onBlur={() => void save({ currency })} style={inp} />
-          </div>
+        <div>
+          <label style={{ fontSize: 11.5, fontWeight: 600, color: "var(--fg-2)" }}>Timezone</label>
+          <select value={tz} onChange={(e) => { setTz(e.target.value); void save({ timezone: e.target.value }); }} style={{ ...inp, cursor: "pointer" }}>
+            {Array.from(new Set([tz, "America/New_York", "America/Chicago", "America/Denver", "America/Los_Angeles", "America/Toronto", "Europe/London", "Europe/Berlin", "Asia/Dhaka", "Asia/Kolkata", "Asia/Dubai", "Asia/Singapore", "Australia/Sydney", "UTC"].filter(Boolean))).map((z) => (
+              <option key={z} value={z}>{z.replace(/_/g, " ")}</option>
+            ))}
+          </select>
+        </div>
+        <div>
+          <label style={{ fontSize: 11.5, fontWeight: 600, color: "var(--fg-2)" }}>Currency</label>
+          <select value={currency} onChange={(e) => { setCurrency(e.target.value); void save({ currency: e.target.value }); }} style={{ ...inp, cursor: "pointer" }}>
+            {Array.from(new Set([currency, "USD", "EUR", "GBP", "CAD", "AUD", "BDT", "INR", "AED"].filter(Boolean))).map((c) => <option key={c} value={c}>{c}</option>)}
+          </select>
         </div>
       </div>
     </div>
@@ -374,6 +377,7 @@ function SourcesPanel({ boot, onToast, onReload }: { boot: SetupBoot; onToast: (
     } catch (e) { onToast((e as Error).message, "ph ph-warning", "var(--st-overdue)"); }
   }
   return (
+    <>
     <div style={{ ...card, overflow: "hidden" }}>
       <div style={{ padding: "14px 16px", borderBottom: "1px solid var(--border)" }}>
         <span style={{ fontWeight: 600, fontSize: 13.5 }}>Lead sources & capture</span>
@@ -419,6 +423,126 @@ function SourcesPanel({ boot, onToast, onReload }: { boot: SetupBoot; onToast: (
           } catch (e) { onToast((e as Error).message, "ph ph-warning", "var(--st-overdue)"); }
         }} style={{ padding: "8px 15px", border: "none", borderRadius: 8, background: "var(--primary)", color: "var(--primary-fg)", fontWeight: 600, fontSize: 12, cursor: "pointer", fontFamily: "inherit" }}><i className="ph-bold ph-plus" /> Add</button>
       </div>
+    </div>
+    <CapturePanel boot={boot} onToast={onToast} onReload={onReload} compact />
+    </>
+  );
+}
+
+function CapturePanel({ boot, onToast, onReload, compact }: {
+  boot: SetupBoot;
+  onToast: (msg: string, icon?: string, color?: string) => void;
+  onReload: () => Promise<unknown>;
+  compact?: boolean;
+}) {
+  const sources = boot.sources.filter((s) => s.active !== false);
+  const sites = boot.websites || [];
+  const [name, setName] = useState("");
+  const [domain, setDomain] = useState("");
+  const [formName, setFormName] = useState("Contact form");
+  const [sourceId, setSourceId] = useState(sources[0]?.id || "");
+  const [ingestUrl, setIngestUrl] = useState("");
+  const [revealed, setRevealed] = useState<Record<string, string>>({});
+  const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    api<{ ingestUrl: string }>("/api/websites").then((r) => setIngestUrl(r.ingestUrl)).catch(() => {});
+  }, []);
+
+  async function copy(text: string, label: string) {
+    try {
+      await navigator.clipboard.writeText(text);
+      onToast(`${label} copied`);
+    } catch {
+      onToast("Copy failed — select the text instead", "ph ph-warning", "var(--st-overdue)");
+    }
+  }
+
+  return (
+    <div style={{ ...card, padding: 20, width: "100%", marginTop: compact ? 16 : 0 }}>
+      <div style={{ fontWeight: 700, fontSize: 15, marginBottom: 4 }}>Connect a website to a source</div>
+      <div style={{ fontSize: 12, color: "var(--fg-3)", marginBottom: 16, lineHeight: 1.6 }}>
+        <strong>Source</strong> is the campaign or channel (Google Ads, Referral, Facebook). <strong>Capture</strong> is the form that delivers the lead. Pick which source each website should stamp on new leads. If the form also sends a <span style={{ fontFamily: MONO, fontSize: 11 }}>source</span> field, that name wins.
+      </div>
+      <div className="cd-setup-business" style={{ display: "grid", gridTemplateColumns: "1.2fr 1fr 1fr 140px auto", gap: 10, alignItems: "end", marginBottom: 18 }}>
+        <div>
+          <label style={{ fontSize: 11.5, fontWeight: 600, color: "var(--fg-2)" }}>Website name</label>
+          <input value={name} onChange={(e) => setName(e.target.value)} placeholder="Main website" style={inp} />
+        </div>
+        <div>
+          <label style={{ fontSize: 11.5, fontWeight: 600, color: "var(--fg-2)" }}>Domain</label>
+          <input value={domain} onChange={(e) => setDomain(e.target.value)} placeholder="yoursite.com" style={inp} />
+        </div>
+        <div>
+          <label style={{ fontSize: 11.5, fontWeight: 600, color: "var(--fg-2)" }}>Form name</label>
+          <input value={formName} onChange={(e) => setFormName(e.target.value)} placeholder="Contact form" style={inp} />
+        </div>
+        <div>
+          <label style={{ fontSize: 11.5, fontWeight: 600, color: "var(--fg-2)" }}>Lead source</label>
+          <select value={sourceId} onChange={(e) => setSourceId(e.target.value)} style={{ ...inp, cursor: "pointer" }}>
+            <option value="">Choose source</option>
+            {sources.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
+          </select>
+        </div>
+        <button type="button" disabled={busy || !name.trim() || !sourceId} onClick={async () => {
+          setBusy(true);
+          try {
+            const r = await api<{ id: string; apiKey: string; ingestUrl: string }>("/api/websites", { method: "POST", body: JSON.stringify({ name: name.trim(), domain, formName, sourceId }) });
+            setRevealed((m) => ({ ...m, [r.id]: r.apiKey }));
+            if (r.ingestUrl) setIngestUrl(r.ingestUrl);
+            setName("");
+            setDomain("");
+            await onReload();
+            onToast("Website connected to source");
+          } catch (e) {
+            onToast((e as Error).message, "ph ph-warning", "var(--st-overdue)");
+          } finally {
+            setBusy(false);
+          }
+        }} style={{ padding: "9px 14px", border: "none", borderRadius: 8, background: "var(--primary)", color: "var(--primary-fg)", fontWeight: 600, fontSize: 12, cursor: "pointer", fontFamily: "inherit", height: 38 }}>Connect</button>
+      </div>
+      {sites.length === 0 ? (
+        <div style={{ fontSize: 12.5, color: "var(--fg-3)", padding: "12px 0" }}>No websites connected yet. Add a source above, then connect the form here.</div>
+      ) : sites.map((s) => (
+        <div key={s.id} style={{ border: "1px solid var(--border)", borderRadius: 10, padding: 14, marginBottom: 10 }}>
+          <div style={{ display: "flex", alignItems: "center", gap: 10, marginBottom: 10, flexWrap: "wrap" }}>
+            <i className="ph ph-globe" style={{ color: "var(--primary)" }} />
+            <div style={{ flex: 1, minWidth: 140 }}>
+              <div style={{ fontWeight: 600, fontSize: 13 }}>{s.name || "Website"}</div>
+              <div style={{ fontSize: 11, color: "var(--fg-3)" }}>{s.domain === "*" || !s.domain ? "Any domain" : s.domain}{(s.forms || []).length ? ` · ${(s.forms || []).map((f) => f.name).join(", ")}` : ""}</div>
+            </div>
+            <label style={{ fontSize: 11.5, color: "var(--fg-2)", display: "flex", alignItems: "center", gap: 8 }}>
+              Source
+              <select value={s.sourceId || ""} onChange={async (e) => {
+                try {
+                  await api(`/api/websites/${s.id}`, { method: "PATCH", body: JSON.stringify({ sourceId: e.target.value || null }) });
+                  await onReload();
+                  onToast("Source updated");
+                } catch (err) {
+                  onToast((err as Error).message, "ph ph-warning", "var(--st-overdue)");
+                }
+              }} style={{ padding: "6px 8px", border: "1px solid var(--border)", borderRadius: 7, background: "var(--surface-2)", color: "var(--fg)", fontFamily: "inherit", fontSize: 12, cursor: "pointer" }}>
+                <option value="">Not set</option>
+                {sources.map((src) => <option key={src.id} value={src.id}>{src.name}</option>)}
+              </select>
+            </label>
+          </div>
+          {ingestUrl ? (
+            <div style={{ display: "flex", gap: 8, marginBottom: 8 }}>
+              <input readOnly value={ingestUrl} style={{ ...inp, marginTop: 0, fontFamily: MONO, fontSize: 11 }} />
+              <button type="button" onClick={() => void copy(ingestUrl, "Address")} style={{ padding: "7px 11px", border: "1px solid var(--border)", borderRadius: 8, background: "var(--surface)", color: "var(--fg-2)", fontSize: 12, cursor: "pointer", fontFamily: "inherit", flexShrink: 0 }}>Copy URL</button>
+            </div>
+          ) : null}
+          {revealed[s.id] ? (
+            <div style={{ display: "flex", gap: 8 }}>
+              <input readOnly value={revealed[s.id]} style={{ ...inp, marginTop: 0, fontFamily: MONO, fontSize: 11 }} />
+              <button type="button" onClick={() => void copy(revealed[s.id], "Key")} style={{ padding: "7px 11px", border: "1px solid var(--border)", borderRadius: 8, background: "var(--surface)", color: "var(--fg-2)", fontSize: 12, cursor: "pointer", fontFamily: "inherit", flexShrink: 0 }}>Copy key</button>
+            </div>
+          ) : (
+            <div style={{ fontSize: 11.5, color: "var(--fg-3)" }}>Secret key is shown only when you connect or rotate it. WordPress / custom site: POST name, email, phone, message to the URL with header <span style={{ fontFamily: MONO, fontSize: 10.5 }}>x-api-key</span>.</div>
+          )}
+        </div>
+      ))}
     </div>
   );
 }

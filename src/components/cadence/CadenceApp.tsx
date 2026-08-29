@@ -36,7 +36,7 @@ type Bootstrap = {
   org: { name: string; businessType?: string; maxFollowUps: number; timezone?: string; currency?: string; followUpClosePolicy?: string; setupCompletedAt?: string | null };
   categories: Cat[]; sources: Source[]; statuses: Status[]; staff: Staff[];
   assignmentRules?: { id: string; categoryId: string; sourceId: string | null; staffId: string }[];
-  websites?: { id: string; name: string; domain: string; status: string }[];
+  websites?: { id: string; name: string; domain: string; status: string; sourceId?: string | null }[];
   testLeadDone?: boolean;
   contactMethods: { id: string; name: string; icon: string; active?: boolean }[];
   followUpResults: { name: string }[]; closeReasons: { name: string }[];
@@ -510,13 +510,13 @@ export default function CadenceApp() {
         <div style={{ flex: 1, minWidth: 0, display: "flex", flexDirection: "column" }}>
           <header style={{ height: 58, flexShrink: 0, borderBottom: "1px solid var(--border)", background: "color-mix(in oklab,var(--surface) 82%,transparent)", backdropFilter: "blur(8px)", position: "sticky", top: 0, zIndex: 30, display: "flex", alignItems: "center", gap: 14, padding: "0 20px" }}>
             <button type="button" className="cd-nav-toggle cd-iconbtn" onClick={() => setNavOpen(true)} title="Menu" style={{ width: 36, height: 36, border: "1px solid var(--border)", borderRadius: 9, background: "var(--surface-2)", color: "var(--fg-2)", cursor: "pointer", display: "none", placeItems: "center", flexShrink: 0 }}><i className="ph ph-list" style={{ fontSize: 18 }} /></button>
-            <div className="cd-header-title" style={{ minWidth: 160, flexShrink: 1 }}>
-              <div style={{ fontWeight: 700, fontSize: 15, letterSpacing: "-.01em", whiteSpace: "nowrap" }}>{pageTitle}</div>
-              <div style={{ fontSize: 11, color: "var(--fg-3)", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{pageSubtitle}</div>
+            <div className="cd-header-title">
+              <span style={{ fontWeight: 700, fontSize: 15, letterSpacing: "-.01em", whiteSpace: "nowrap" }}>{pageTitle}</span>
+              {pageSubtitle ? <span style={{ fontSize: 12, color: "var(--fg-3)", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{pageSubtitle}</span> : null}
             </div>
-            <div className="cd-header-search" style={{ flex: 1, maxWidth: 420, minWidth: 240, margin: "0 auto", position: "relative" }}>
-              <i className="ph ph-magnifying-glass" style={{ position: "absolute", left: 12, top: "50%", transform: "translateY(-50%)", color: "var(--fg-3)", fontSize: 15 }} />
-              <input type="text" name="lead-search" autoComplete="off" autoCorrect="off" autoCapitalize="off" spellCheck={false} value={search} onChange={(e) => { setSearch(e.target.value); setScreen("leads"); }} placeholder="Search leads, phone, email…" style={{ width: "100%", height: 36, padding: "8px 12px 8px 34px", border: "1px solid var(--border)", borderRadius: 9, background: "var(--surface-2)", color: "var(--fg)", fontSize: 13, fontFamily: "inherit", WebkitAppearance: "none", appearance: "none", outline: "none", boxSizing: "border-box" }} />
+            <div className="cd-header-search cd-search">
+              <i className="ph ph-magnifying-glass" aria-hidden />
+              <input type="search" name="cadence-lead-q" autoComplete="off" autoCorrect="off" autoCapitalize="off" spellCheck={false} data-lpignore="true" data-1p-ignore="true" data-form-type="other" value={search} onChange={(e) => { setSearch(e.target.value); setScreen("leads"); }} placeholder="Search leads, phone, email…" />
             </div>
             {has("leads.create") && <button onClick={() => openModal("newlead")} className="cd-primary" style={{ display: "flex", alignItems: "center", gap: 7, padding: "8px 13px", border: "none", borderRadius: 9, background: "var(--primary)", color: "var(--primary-fg)", fontWeight: 600, fontSize: 12.5, cursor: "pointer", fontFamily: "inherit", flexShrink: 0 }}><i className="ph-bold ph-plus" />New Lead</button>}
             <div style={{ display: "flex", alignItems: "center", gap: 2, flexShrink: 0 }}>
@@ -547,14 +547,22 @@ export default function CadenceApp() {
                 setSort={(c) => { setSortCol(c); setSortDir(sortCol === c && sortDir === "desc" ? "asc" : "desc"); }}
                 page={page} pages={pages} setPage={setPage} onOpen={openLead}
                 onSaveFilter={async (name) => {
-                  await api("/api/filters", { method: "POST", body: JSON.stringify({ name, flag: filters.flag, query: filters }) });
-                  await loadBoot();
-                  showToast("Filter saved");
+                  try {
+                    await api("/api/filters", { method: "POST", body: JSON.stringify({ name, flag: filters.flag, query: filters }) });
+                    await loadBoot();
+                    showToast("Filter saved");
+                  } catch (e) {
+                    showToast((e as Error).message, "ph ph-warning", "var(--st-overdue)");
+                  }
                 }}
                 onDeleteFilter={async (id) => {
-                  await api(`/api/filters?id=${encodeURIComponent(id)}`, { method: "DELETE" });
-                  await loadBoot();
-                  showToast("Filter deleted");
+                  try {
+                    await api(`/api/filters?id=${encodeURIComponent(id)}`, { method: "DELETE" });
+                    await loadBoot();
+                    showToast("Filter deleted");
+                  } catch (e) {
+                    showToast((e as Error).message, "ph ph-warning", "var(--st-overdue)");
+                  }
                 }}
                 onBulk={(action) => {
                   if (action === "export") { if (has("leads.export")) window.location.href = "/api/leads/export"; return; }
@@ -1035,21 +1043,21 @@ function LeadsTable({ leads, filters, setFilters, boot, selected, setSelected, s
         {hasActive ? <button onClick={() => setFilters({ ...emptyFilters })} style={{ padding: "7px 11px", border: "1px dashed var(--border-2)", borderRadius: 8, background: "none", color: "var(--fg-2)", fontSize: 12, cursor: "pointer", fontFamily: "inherit" }}><i className="ph ph-x" style={{ fontSize: 11 }} /> Clear</button> : null}
         <div style={{ marginLeft: "auto", display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
           <input value={saveName} onChange={(e) => setSaveName(e.target.value)} placeholder="Filter name" style={{ padding: "7px 10px", border: "1px solid var(--border)", borderRadius: 8, background: "var(--surface)", color: "var(--fg)", fontSize: 12, fontFamily: "inherit", width: 150 }} />
-          <button onClick={() => onSaveFilter(saveName.trim() || "Untitled filter")} style={{ padding: "7px 11px", border: "1px solid var(--primary)", borderRadius: 8, background: "var(--primary-soft)", color: "var(--primary)", fontSize: 12, cursor: "pointer", fontFamily: "inherit", fontWeight: 600 }}>Save Filter</button>
+          <button type="button" onClick={() => onSaveFilter(saveName.trim() || "Untitled filter")} style={{ padding: "7px 11px", border: "1px solid var(--primary)", borderRadius: 8, background: "var(--primary-soft)", color: "var(--primary)", fontSize: 12, cursor: "pointer", fontFamily: "inherit", fontWeight: 600 }}>Save Filter</button>
           <span style={{ fontSize: 11, color: "var(--fg-3)", fontFamily: MONO }}>{leads?.total || 0} leads</span>
           <button onClick={() => onBulk("export")} className="cd-export" style={{ padding: "7px 11px", border: "1px solid var(--border)", borderRadius: 8, background: "var(--surface)", color: "var(--fg-2)", fontSize: 12, cursor: "pointer", fontFamily: "inherit" }}><i className="ph ph-download-simple" /> Export</button>
         </div>
       </div>
-      <div style={{ display: "flex", gap: 7, flexWrap: "wrap", marginBottom: 12 }}>
-        <span style={{ fontSize: 11, color: "var(--fg-3)", alignSelf: "center" }}>Saved:</span>
-        {(boot.savedFilters && boot.savedFilters.length ? boot.savedFilters : [{ id: "overdue", name: "My Overdue", flag: "overdue", query: { flag: "overdue" } }, { id: "today", name: "Due Today", flag: "today", query: { flag: "today" } }, { id: "converted", name: "Converted", flag: "converted", query: { flag: "converted" } }]).map((sf) => {
+      <div style={{ display: "flex", gap: 7, flexWrap: "wrap", marginBottom: 12, alignItems: "center" }}>
+        <span style={{ fontSize: 11, color: "var(--fg-3)" }}>Saved:</span>
+        {(boot.savedFilters || []).length === 0 ? <span style={{ fontSize: 11.5, color: "var(--fg-3)" }}>None yet — set filters above and click Save Filter</span> : null}
+        {(boot.savedFilters || []).map((sf) => {
           const q = { ...emptyFilters, ...(sf.query || {}), flag: sf.query?.flag || sf.flag || "" };
           const active = JSON.stringify({ ...filters, flag: filters.flag }) === JSON.stringify(q) || (filters.flag && filters.flag === (sf.query?.flag || sf.flag) && !filters.status && !filters.cfId);
-          const persisted = Boolean(boot.savedFilters?.some((x) => x.id === sf.id));
           return (
-            <span key={sf.id || sf.flag} style={{ display: "inline-flex", alignItems: "center", gap: 4 }}>
-              <button onClick={() => setFilters(active ? { ...emptyFilters } : { ...emptyFilters, ...q })} style={{ padding: "5px 11px", border: `1px solid ${active ? "var(--primary)" : "var(--border)"}`, borderRadius: 20, background: active ? "var(--primary-soft)" : "var(--surface)", color: active ? "var(--primary)" : "var(--fg-2)", fontSize: 11.5, cursor: "pointer", fontFamily: "inherit", fontWeight: 500 }}><i className="ph ph-bookmark-simple" style={{ fontSize: 11 }} /> {sf.name}</button>
-              {persisted ? <button type="button" title="Delete filter" onClick={() => onDeleteFilter(sf.id)} style={{ width: 22, height: 22, border: "1px solid var(--border)", borderRadius: "50%", background: "var(--surface)", color: "var(--fg-3)", cursor: "pointer" }}><i className="ph ph-x" style={{ fontSize: 10 }} /></button> : null}
+            <span key={sf.id} style={{ display: "inline-flex", alignItems: "center", gap: 0, border: `1px solid ${active ? "var(--primary)" : "var(--border)"}`, borderRadius: 20, background: active ? "var(--primary-soft)" : "var(--surface)", overflow: "hidden" }}>
+              <button type="button" onClick={() => setFilters(active ? { ...emptyFilters } : { ...emptyFilters, ...q })} style={{ padding: "5px 8px 5px 11px", border: "none", background: "none", color: active ? "var(--primary)" : "var(--fg-2)", fontSize: 11.5, cursor: "pointer", fontFamily: "inherit", fontWeight: 500 }}><i className="ph ph-bookmark-simple" style={{ fontSize: 11 }} /> {sf.name}</button>
+              <button type="button" title="Remove saved filter" onClick={(e) => { e.stopPropagation(); onDeleteFilter(sf.id); }} style={{ width: 22, height: 22, marginRight: 4, border: "none", borderRadius: "50%", background: "transparent", color: "var(--fg-3)", cursor: "pointer" }}><i className="ph ph-x" style={{ fontSize: 10 }} /></button>
             </span>
           );
         })}
@@ -1349,22 +1357,26 @@ function WebsitesView({ onToast }: { onToast: (msg: string, icon?: string, color
     domain: string;
     status: string;
     apiKeyPrefix: string;
+    sourceId?: string | null;
     forms: { id: string; name: string; status: string }[];
     leadCount: number;
   };
   const [ingestUrl, setIngestUrl] = useState("");
   const [sites, setSites] = useState<Site[]>([]);
+  const [sources, setSources] = useState<{ id: string; name: string }[]>([]);
   const [name, setName] = useState("");
   const [domain, setDomain] = useState("");
   const [formName, setFormName] = useState("Contact form");
+  const [sourceId, setSourceId] = useState("");
   const [busy, setBusy] = useState(false);
   const [revealed, setRevealed] = useState<Record<string, string>>({});
   const [extraForm, setExtraForm] = useState<Record<string, string>>({});
 
   const load = useCallback(async () => {
-    const r = await api<{ ingestUrl: string; websites: Site[] }>("/api/websites");
+    const r = await api<{ ingestUrl: string; websites: Site[]; sources?: { id: string; name: string }[] }>("/api/websites");
     setIngestUrl(r.ingestUrl);
     setSites(r.websites);
+    setSources(r.sources || []);
   }, []);
 
   useEffect(() => { load().catch(() => {}); }, [load]);
@@ -1383,7 +1395,7 @@ function WebsitesView({ onToast }: { onToast: (msg: string, icon?: string, color
     try {
       const r = await api<Site & { apiKey: string }>("/api/websites", {
         method: "POST",
-        body: JSON.stringify({ name, domain, formName }),
+        body: JSON.stringify({ name, domain, formName, sourceId: sourceId || undefined }),
       });
       setRevealed((m) => ({ ...m, [r.id]: r.apiKey }));
       setName("");
@@ -1399,7 +1411,7 @@ function WebsitesView({ onToast }: { onToast: (msg: string, icon?: string, color
   }
 
   return (
-    <div style={{ animation: "fadeIn .3s", maxWidth: 760 }}>
+    <div style={{ animation: "fadeIn .3s", width: "100%" }}>
       <div style={{ ...card, padding: 16, marginBottom: 16 }}>
         <div style={{ fontWeight: 600, fontSize: 13.5, marginBottom: 6 }}>Where should leads come from?</div>
         <p style={{ fontSize: 12.5, color: "var(--fg-2)", lineHeight: 1.55, margin: "0 0 14px" }}>
@@ -1420,6 +1432,14 @@ function WebsitesView({ onToast }: { onToast: (msg: string, icon?: string, color
           <input value={formName} onChange={(e) => setFormName(e.target.value)} placeholder="Contact form" style={inp} />
           <div style={{ fontSize: 11, color: "var(--fg-3)", marginTop: 4 }}>Use the same name the website will send, so the right form is recognized.</div>
         </div>
+        <div style={{ marginTop: 12 }}>
+          <label style={lbl}>Stamp new leads with this source</label>
+          <select value={sourceId} onChange={(e) => setSourceId(e.target.value)} style={{ ...inp, cursor: "pointer" }}>
+            <option value="">Choose a lead source</option>
+            {sources.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
+          </select>
+          <div style={{ fontSize: 11, color: "var(--fg-3)", marginTop: 4 }}>Create sources in Setup Center → Lead Sources if the list is empty. The form can still send a source name to override this.</div>
+        </div>
         <button disabled={busy || !name.trim()} onClick={() => void addSite()} className="cd-primary" style={{ marginTop: 14, padding: "8px 13px", border: "none", borderRadius: 8, background: "var(--primary)", color: "var(--primary-fg)", cursor: "pointer", fontFamily: "inherit", fontSize: 12, fontWeight: 600 }}>Save website</button>
       </div>
 
@@ -1434,6 +1454,21 @@ function WebsitesView({ onToast }: { onToast: (msg: string, icon?: string, color
               <div style={{ fontSize: 11, color: "var(--fg-3)" }}>{s.domain === "*" ? "Any website" : s.domain} · {s.leadCount} leads</div>
             </div>
             <span style={{ fontSize: 11, fontWeight: 600, color: s.status === "active" ? "var(--st-converted)" : "var(--fg-3)" }}>{s.status === "active" ? "Receiving leads" : "Paused"}</span>
+          </div>
+          <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 10 }}>
+            <span style={{ fontSize: 12, color: "var(--fg-2)" }}>Source</span>
+            <select value={s.sourceId || ""} onChange={async (e) => {
+              try {
+                await api(`/api/websites/${s.id}`, { method: "PATCH", body: JSON.stringify({ sourceId: e.target.value || null }) });
+                await load();
+                onToast("Source updated");
+              } catch (err) {
+                onToast((err as Error).message, "ph ph-warning", "var(--st-overdue)");
+              }
+            }} style={{ padding: "6px 8px", border: "1px solid var(--border)", borderRadius: 7, background: "var(--surface-2)", color: "var(--fg)", fontFamily: "inherit", fontSize: 12, cursor: "pointer" }}>
+              <option value="">Not set</option>
+              {sources.map((src) => <option key={src.id} value={src.id}>{src.name}</option>)}
+            </select>
           </div>
           <div style={{ fontSize: 12, color: "var(--fg-2)", marginBottom: 8 }}>Forms: {s.forms.map((f) => f.name).join(", ") || "—"}</div>
           <label style={lbl}>Send this address to your website person</label>

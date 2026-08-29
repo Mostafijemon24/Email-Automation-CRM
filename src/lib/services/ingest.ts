@@ -99,18 +99,30 @@ export async function ingestLead(
       orderBy: { sortOrder: "asc" },
     });
   }
-  const sourceName = body.source || "Website Form";
-  let source = await prisma.leadSource.findFirst({
-    where: { organizationId: website.organizationId, name: sourceName },
-  });
+  const form = body.form
+    ? website.forms.find((f) => f.name === body.form) || website.forms[0]
+    : website.forms[0];
+  let mappedSourceId: string | undefined;
+  try {
+    mappedSourceId = (JSON.parse(form?.configuration || "{}") as { sourceId?: string }).sourceId;
+  } catch {
+    mappedSourceId = undefined;
+  }
+  let source = body.source
+    ? await prisma.leadSource.findFirst({
+        where: { organizationId: website.organizationId, name: body.source },
+      })
+    : null;
+  if (!source && mappedSourceId) {
+    source = await prisma.leadSource.findFirst({
+      where: { id: mappedSourceId, organizationId: website.organizationId },
+    });
+  }
   if (!source) {
     source = await prisma.leadSource.findFirst({
       where: { organizationId: website.organizationId, name: "Website Form" },
     });
   }
-  const form = body.form
-    ? website.forms.find((f) => f.name === body.form) || website.forms[0]
-    : website.forms[0];
 
   const assignedUserId = await resolveDefaultAssignee(website.organizationId, category?.id || null, source?.id || null);
 
@@ -171,7 +183,7 @@ export async function ingestLead(
           leadId: created.id,
           type: "new_lead",
           title: "New lead assigned",
-          body: `${name} came in via ${sourceName}.`,
+          body: `${name} came in via ${source?.name || website.name}.`,
         });
       }
     }

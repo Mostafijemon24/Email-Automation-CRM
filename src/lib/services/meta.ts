@@ -131,13 +131,23 @@ export async function bootstrap(user: SessionUser) {
     contactMethods: methods,
     followUpResults: results,
     closeReasons,
-    websites: websites.map((w) => ({
-      id: w.id,
-      name: w.name,
-      domain: w.domain,
-      status: w.status,
-      forms: w.forms.map((f) => ({ id: f.id, name: f.name, status: f.status })),
-    })),
+    websites: websites.map((w) => {
+      let sourceId: string | null = null;
+      try {
+        const cfg = JSON.parse(w.forms[0]?.configuration || "{}") as { sourceId?: string };
+        sourceId = cfg.sourceId || null;
+      } catch {
+        sourceId = null;
+      }
+      return {
+        id: w.id,
+        name: w.name,
+        domain: w.domain,
+        status: w.status,
+        sourceId,
+        forms: w.forms.map((f) => ({ id: f.id, name: f.name, status: f.status })),
+      };
+    }),
     customFields: customFields.map((f) => ({
       id: f.id,
       name: f.name,
@@ -652,7 +662,11 @@ export async function saveFilter(
   const name = input.name.trim();
   if (!name) throw errors.validation("Filter name is required");
   const existing = await prisma.savedFilter.findFirst({
-    where: { organizationId: user.organizationId, userId: user.id, name },
+    where: {
+      organizationId: user.organizationId,
+      name,
+      OR: [{ userId: user.id }, { userId: null }],
+    },
   });
   const payload = {
     flag: input.flag || input.query.flag || "",
@@ -663,7 +677,7 @@ export async function saveFilter(
     : await prisma.savedFilter.create({
         data: {
           organizationId: user.organizationId,
-          userId: user.id,
+          userId: null,
           name,
           ...payload,
         },
@@ -673,7 +687,11 @@ export async function saveFilter(
 
 export async function deleteFilter(user: SessionUser, id: string) {
   const row = await prisma.savedFilter.findFirst({
-    where: { id, organizationId: user.organizationId, userId: user.id },
+    where: {
+      id,
+      organizationId: user.organizationId,
+      OR: [{ userId: user.id }, { userId: null }],
+    },
   });
   if (!row) throw errors.notFound("Filter not found");
   await prisma.savedFilter.delete({ where: { id } });

@@ -57,15 +57,50 @@ textarea {
 
 input::-webkit-contacts-auto-fill-button,
 input::-webkit-credentials-auto-fill-button,
-input::-webkit-caps-lock-indicator {
-  visibility: hidden;
+input::-webkit-caps-lock-indicator,
+input::-webkit-strong-password-auto-fill-button {
+  visibility: hidden !important;
   display: none !important;
-  pointer-events: none;
-  position: absolute;
+  pointer-events: none !important;
+  position: absolute !important;
   right: 0;
-  width: 0;
-  height: 0;
-  margin: 0;
+  width: 0 !important;
+  height: 0 !important;
+  margin: 0 !important;
+  padding: 0 !important;
+  opacity: 0 !important;
+}
+
+.cd-search {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 36px;
+  padding: 0 12px;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  background: var(--surface-2);
+  min-width: 200px;
+  flex: 1 1 280px;
+  max-width: 420px;
+  overflow: hidden;
+  position: relative;
+}
+.cd-search i { flex-shrink: 0; color: var(--fg-3); font-size: 15px; }
+.cd-search input[type="search"]::-webkit-search-decoration,
+.cd-search input[type="search"]::-webkit-search-cancel-button,
+.cd-search input[type="search"]::-webkit-search-results-button,
+.cd-search input[type="search"]::-webkit-search-results-decoration {
+  display: none !important;
+  -webkit-appearance: none;
+}
+.cd-header-title {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
+  flex: 0 1 auto;
+  max-width: min(520px, 42%);
 }
 
 .cd-login-hero {
@@ -115,7 +150,8 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
   .cd-queue-grid { grid-template-columns: 1fr !important; }
   .cd-triple-grid { grid-template-columns: 1fr !important; }
   .cd-header-search { min-width: 0 !important; max-width: none !important; }
-  .cd-header-title { min-width: 0 !important; }
+  .cd-header-title { min-width: 0 !important; max-width: none !important; flex: 1 1 auto !important; }
+  .cd-setup-business { grid-template-columns: 1fr !important; }
   .cd-login-form { max-width: 100% !important; }
   .cd-login-panel { padding: 16px !important; }
   .cd-setup-grid { grid-template-columns: 1fr !important; }

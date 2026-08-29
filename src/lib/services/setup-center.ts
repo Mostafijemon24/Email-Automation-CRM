@@ -71,7 +71,7 @@ export async function setupProgress(user: SessionUser) {
     {
       id: "capture",
       title: "Connect lead capture",
-      explanation: "Connect a website form (coming next).",
+      explanation: "Point a website form at a lead source.",
       done: websites > 0,
       tab: "capture",
     },
