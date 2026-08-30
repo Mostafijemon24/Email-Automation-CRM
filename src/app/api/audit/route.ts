@@ -25,3 +25,13 @@ export async function GET(req: NextRequest) {
     });
   });
 }
+
+export async function DELETE(req: NextRequest) {
+  return api(req, async (user) => {
+    requirePermission(user, "audit.view");
+    const result = await prisma.auditLog.deleteMany({
+      where: { organizationId: user.organizationId },
+    });
+    return json({ ok: true, deleted: result.count });
+  });
+}
