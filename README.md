@@ -5,6 +5,7 @@ Production lead CRM: PostgreSQL, auth/OTP, RBAC, tenant isolation, follow-ups, i
 ## Live
 
 - Site: https://email.avonixai.com
+- User manual (with screenshots): [docs/USER_MANUAL.md](docs/USER_MANUAL.md)
 - Deploy: [docs/DEPLOY.md](docs/DEPLOY.md)
 - GitHub: https://github.com/Mostafijemon24/Email-Automation-CRM
 
