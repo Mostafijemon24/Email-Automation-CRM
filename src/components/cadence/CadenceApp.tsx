@@ -3,9 +3,8 @@
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, ApiError, EMAP, fmtDate, fmtDateTime, initials, money, rel, statusBg } from "@/lib/client";
 import { ImportWizard, SetupCenter, setupIncompleteCount, type SetupTab } from "./SetupCenter";
-import { DocumentationView, SupportView } from "./HelpViews";
 
-type Screen = "boot" | "login" | "dashboard" | "leads" | "lead" | "queue" | "perf" | "reports" | "config" | "websites" | "roles" | "audit" | "setup" | "import" | "docs" | "support";
+type Screen = "boot" | "login" | "dashboard" | "leads" | "lead" | "queue" | "perf" | "reports" | "config" | "websites" | "roles" | "audit" | "setup" | "import";
 type Modal = "followup" | "convert" | "assign" | "close" | "newlead" | "appointment" | "dup" | "edit" | "config" | "invite" | "bulk" | null;
 
 type Staff = { id: string; name: string; email: string; role: string; roleKey: string; color: string; status: string; leads: number };
@@ -65,7 +64,7 @@ const PR: Record<string, string> = { Urgent: "var(--pr-urgent)", High: "var(--pr
 const PAGE_SIZE = 9;
 const MONO = "var(--font-plex-mono), 'IBM Plex Mono', ui-monospace, monospace";
 const SCREEN_KEY = "cadence_screen";
-const APP_SCREENS: Screen[] = ["dashboard", "leads", "lead", "queue", "perf", "reports", "config", "websites", "roles", "audit", "setup", "import", "docs", "support"];
+const APP_SCREENS: Screen[] = ["dashboard", "leads", "lead", "queue", "perf", "reports", "config", "websites", "roles", "audit", "setup", "import"];
 function readSavedScreen(): Screen | null {
   try {
     const s = sessionStorage.getItem(SCREEN_KEY);
@@ -358,8 +357,6 @@ export default function CadenceApp() {
     ...(has("reports.staff_performance") ? [mk("perf", "Staff Performance", "ph-trophy")] : []),
     ...(has("settings.manage") ? [mk("setup", "Setup Center", "ph-sliders", boot ? setupIncompleteCount(boot) || "" : "")] : []),
     ...(has("audit.view") ? [mk("audit", "Audit Log", "ph-scroll")] : []),
-    mk("docs", "Documentation", "ph-book-open"),
-    mk("support", "Support", "ph-headset"),
   ];
   const navSections = mgmt.length ? [{ title: "Workspace", items: workItems }, { title: "Management", items: mgmt }] : [{ title: "Workspace", items: workItems }];
   const titles: Record<string, [string, string]> = {
@@ -371,7 +368,6 @@ export default function CadenceApp() {
     import: ["Import leads", "Upload a spreadsheet of existing contacts"],
     config: ["Configuration", "Categories, statuses & rules"],
     roles: ["Roles & Permissions", "Access control"], audit: ["Audit Log", "Immutable activity history"],
-    docs: ["Documentation", "How to use Cadence"], support: ["Support", "WhatsApp help"],
   };
   const [pageTitle, pageSubtitle] = titles[screen] || ["", ""];
   const notifCount = notifs.filter((n) => n.unread).length;
@@ -718,9 +714,18 @@ export default function CadenceApp() {
             {screen === "import" && has("leads.create") && <ImportWizard boot={boot || undefined} onToast={showToast} onGoLeads={() => go("leads")} />}
             {screen === "config" && boot && <ConfigView boot={boot} onToggle={async (id, active, kind) => { await api("/api/settings", { method: "PUT", body: JSON.stringify({ id, kind: kind || "category", active }) }); await loadBoot(); }} onAdd={() => openModal("config")} onSaveOrg={async (data) => { try { await api("/api/settings", { method: "PATCH", body: JSON.stringify(data) }); await loadBoot(); showToast("Settings saved"); } catch (e) { showToast((e as Error).message, "ph ph-warning", "var(--st-overdue)"); } }} />}
             {screen === "roles" && boot && <RolesView boot={boot} roles={roleMatrix} onInvite={() => openModal("invite")} onToggleStaff={async (id, action) => { await api("/api/staff", { method: "PATCH", body: JSON.stringify({ staffId: id, action, strategy: "manager" }) }); await loadBoot(); }} onToast={showToast} onPerm={async (roleId, permissionKey, enabled) => { setRoleMatrix(await api("/api/roles", { method: "PATCH", body: JSON.stringify({ roleId, permissionKey, enabled }) })); }} />}
-            {screen === "audit" && <AuditView items={audit} />}
-            {screen === "docs" && <DocumentationView onSupport={() => go("support")} />}
-            {screen === "support" && <SupportView />}
+            {screen === "audit" && (
+              <AuditView
+                items={audit}
+                onClear={() => {
+                  if (!window.confirm("Clear the activity log? This cannot be undone.")) return;
+                  void run(async () => {
+                    await api("/api/audit", { method: "DELETE" });
+                    setAudit([]);
+                  }, "Audit log cleared", "ph ph-trash", "var(--st-overdue)");
+                }}
+              />
+            )}
           </main>
         </div>
       </div>
@@ -1739,8 +1744,7 @@ function RolesView({ boot, roles, onInvite, onToggleStaff, onPerm, onToast }: {
   );
 }
 
-function AuditView({ items }: { items: { actor: string; action: string; target: string | null; change: string | null; when: string }[] }) {
-  const [q, setQ] = useState("");
+function AuditView({ items, onClear }: { items: { actor: string; action: string; target: string | null; change: string | null; when: string }[]; onClear: () => void }) {
   const iconFor = (action: string) => {
     if (action.includes("convert")) return ["ph ph-check-circle", "var(--st-converted)"] as const;
     if (action.includes("close")) return ["ph ph-x-circle", "var(--st-closed)"] as const;
@@ -1749,23 +1753,18 @@ function AuditView({ items }: { items: { actor: string; action: string; target: 
     if (action.includes("status") || action.includes("follow")) return ["ph ph-tag", "var(--st-interested)"] as const;
     return ["ph ph-shield-check", "var(--primary)"] as const;
   };
-  const needle = q.trim().toLowerCase();
-  const shown = needle
-    ? items.filter((a) => [a.actor, a.action, a.target, a.change].some((v) => (v || "").toLowerCase().includes(needle)))
-    : items;
   return (
     <div style={{ animation: "fadeIn .3s", ...card, overflow: "hidden" }}>
       <div style={{ padding: "14px 16px", borderBottom: "1px solid var(--border)", display: "flex", alignItems: "center", gap: 8 }}>
         <i className="ph ph-shield-check" style={{ color: "var(--fg-2)" }} />
         <span style={{ fontWeight: 600, fontSize: 13.5 }}>Activity & audit log</span>
-        <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search activity…" style={{ marginLeft: "auto", width: 200, padding: "6px 10px", border: "1px solid var(--border)", borderRadius: 8, background: "var(--surface-2)", color: "var(--fg)", fontSize: 12, fontFamily: "inherit" }} />
-        <button type="button" onClick={() => setQ("")} className="cd-closebtn" style={{ display: "flex", alignItems: "center", gap: 6, padding: "6px 12px", border: "1px solid var(--border)", borderRadius: 8, background: "var(--surface-2)", color: "var(--fg-2)", cursor: "pointer", fontFamily: "inherit", fontSize: 12, fontWeight: 600 }}>
-          <i className="ph ph-x" />Clear
+        <button type="button" onClick={onClear} disabled={items.length === 0} className="cd-closebtn" style={{ marginLeft: "auto", display: "flex", alignItems: "center", gap: 6, padding: "6px 12px", border: "1px solid var(--border)", borderRadius: 8, background: "var(--surface-2)", color: "var(--st-overdue)", cursor: items.length === 0 ? "default" : "pointer", fontFamily: "inherit", fontSize: 12, fontWeight: 600, opacity: items.length === 0 ? 0.45 : 1 }}>
+          <i className="ph ph-trash" />Clear
         </button>
       </div>
       <div className="cd-scroll" style={{ maxHeight: 600, overflowY: "auto" }}>
-        {shown.length === 0 && <div style={{ padding: 40, textAlign: "center", color: "var(--fg-3)", fontSize: 12.5 }}>No matching activity.</div>}
-        {shown.map((a, i) => {
+        {items.length === 0 && <div style={{ padding: 40, textAlign: "center", color: "var(--fg-3)", fontSize: 12.5 }}>No activity yet.</div>}
+        {items.map((a, i) => {
           const [icon, color] = iconFor(a.action);
           return (
             <div key={i} style={{ display: "flex", gap: 12, padding: "11px 16px", borderBottom: "1px solid var(--border)" }}>
