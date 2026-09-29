@@ -18,6 +18,7 @@ cd /var/www/cadence
 git config core.sshCommand "ssh -i /root/.ssh/cadence_github_deploy -o IdentitiesOnly=yes"
 git fetch origin
 git reset --hard origin/main
+git clean -fd
 bash deploy/deploy.sh
 curl -fsS http://127.0.0.1:3021/api/health
 curl -fsS https://email.avonixai.com/api/health
