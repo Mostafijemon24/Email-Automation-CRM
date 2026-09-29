@@ -53,6 +53,7 @@ export const ROLE_PERMISSION_MAP: Record<string, PermissionKey[]> = {
     "leads.edit",
     "leads.delete",
     "leads.convert",
+    "leads.export",
     "followups.view_assigned",
     "followups.create",
     "followups.edit",

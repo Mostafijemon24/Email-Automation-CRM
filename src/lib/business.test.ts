@@ -12,6 +12,7 @@ import { resolveCategoryMatch } from "./ingest-category";
 import { extractHubCredential, hubKeyMatches } from "./hub-auth";
 import { parseHubLeadPayload } from "./hub-payload";
 import { hostLooksPrivate, isPrivateIp, parseWebhookUrl } from "./webhook-url";
+import { inboundContactIssue } from "./lead-quality";
 
 describe("status machine", () => {
   it("allows New → Contacted → Interested → Appointment → Converted", () => {
@@ -41,6 +42,8 @@ describe("normalize", () => {
   it("normalizes emails", () => {
     expect(normalizeEmail("  Alex@Northwind.CO ")).toBe("alex@northwind.co");
     expect(normalizeEmail("nope")).toBeNull();
+    expect(normalizeEmail('UZNV)()\\"\\\'")')).toBeNull();
+    expect(normalizeEmail("user+tag@gmail.com")).toBe("user+tag@gmail.com");
   });
   it("normalizes phones", () => {
     expect(normalizePhone("+1 (415) 555-0100")).toBe("4155550100");
@@ -76,6 +79,7 @@ describe("RBAC map", () => {
     expect(ROLE_PERMISSION_MAP.staff.includes("leads.create")).toBe(true);
     expect(ROLE_PERMISSION_MAP.staff.includes("leads.delete")).toBe(true);
     expect(ROLE_PERMISSION_MAP.staff.includes("leads.convert")).toBe(true);
+    expect(ROLE_PERMISSION_MAP.staff.includes("leads.export")).toBe(true);
     expect(ROLE_PERMISSION_MAP.staff.includes("followups.edit")).toBe(true);
   });
 });
@@ -232,5 +236,19 @@ describe("outgoing webhook URL safety", () => {
     expect(isPrivateIp("8.8.8.8")).toBe(false);
     expect(hostLooksPrivate("localhost")).toBe(true);
     expect(hostLooksPrivate("hooks.zapier.com")).toBe(false);
+  });
+});
+
+describe("inbound lead quality", () => {
+  it("accepts a real website form submission", () => {
+    expect(inboundContactIssue({ name: "Sharon", email: "sharonmackey64@gmail.com", phone: "(954) 806-5886" })).toBeNull();
+  });
+  it("rejects bot rows with garbage contact fields", () => {
+    expect(inboundContactIssue({ name: "VGsh", email: 'UZNV)()\\"\\\')"', phone: "nEUu" })).toBeTruthy();
+    expect(inboundContactIssue({ name: "HMbA", email: "zRHM", phone: "UvtF" })).toBeTruthy();
+    expect(inboundContactIssue({ name: "zbhe", email: "DwvJ\\'OajDRf", phone: "bYhJ" })).toBeTruthy();
+  });
+  it("requires a valid email or phone", () => {
+    expect(inboundContactIssue({ name: "Alex Reyes" })).toBe("email or phone is required");
   });
 });

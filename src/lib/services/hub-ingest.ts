@@ -10,6 +10,7 @@ import { resolveDefaultAssignee } from "./assignment";
 import { resolveCategoryMatch } from "../ingest-category";
 import { normalizeWebsiteDomain } from "../website-domain";
 import { parseHubLeadPayload } from "../hub-payload";
+import { requireInboundContact } from "../lead-quality";
 
 async function resolveHubOrg() {
   const raw = (process.env.EVONICX_DEFAULT_ORG_ID || "").trim();
@@ -71,6 +72,7 @@ async function resolveHubWebsite(organizationId: string, siteUrl: string, formNa
 
 export async function ingestHubLead(body: Record<string, unknown>) {
   const parsed = parseHubLeadPayload(body);
+  requireInboundContact(parsed);
   const org = await resolveHubOrg();
   if (!org) throw errors.validation("No organization is set up to receive hub leads");
   const website = await resolveHubWebsite(org.id, parsed.siteUrl, parsed.formName);

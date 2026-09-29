@@ -1,7 +1,7 @@
 "use client";
 
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { api, ApiError, EMAP, fmtDate, fmtDateTime, initials, money, rel, statusBg } from "@/lib/client";
+import { api, ApiError, downloadFile, EMAP, fmtDate, fmtDateTime, initials, money, rel, statusBg } from "@/lib/client";
 import { AutomationsView } from "./AutomationsView";
 import { ImportWizard, IntegrationsPanel, SetupCenter, setupIncompleteCount, type SetupTab } from "./SetupCenter";
 
@@ -76,7 +76,7 @@ function readSavedScreen(): Screen | null {
   }
   return null;
 }
-const emptyFilters = { status: "", staff: "", category: "", source: "", flag: "", priority: "", date: "", cfId: "", cfValue: "" };
+const emptyFilters = { status: "", staff: "", category: "", source: "", website: "", flag: "", priority: "", date: "", cfId: "", cfValue: "" };
 function toLocalInput(iso?: string | null) {
   if (!iso) return "";
   const d = new Date(iso);
@@ -160,14 +160,16 @@ export default function CadenceApp() {
     const n = await api<{ items: typeof notifs }>("/api/notifications");
     setNotifs(n.items);
   }, []);
-  const loadLeads = useCallback(async () => {
-    const sp = new URLSearchParams({
+  const leadListParams = useCallback((opts?: { page?: number; pageSize?: number }) => {
+    return new URLSearchParams({
       search: debounced, status: filters.status, staff: filters.staff, category: filters.category,
-      source: filters.source, flag: filters.flag, priority: filters.priority, date: filters.date,
-      cfId: filters.cfId, cfValue: filters.cfValue, page: String(page), pageSize: String(PAGE_SIZE), sortCol, sortDir,
+      source: filters.source, website: filters.website, flag: filters.flag, priority: filters.priority, date: filters.date,
+      cfId: filters.cfId, cfValue: filters.cfValue, page: String(opts?.page ?? page), pageSize: String(opts?.pageSize ?? PAGE_SIZE), sortCol, sortDir,
     });
-    setLeads(await api(`/api/leads?${sp}`));
   }, [debounced, filters, page, sortCol, sortDir]);
+  const loadLeads = useCallback(async () => {
+    setLeads(await api(`/api/leads?${leadListParams()}`));
+  }, [leadListParams]);
   const openLead = useCallback(async (id: string) => {
     const d = await api<LeadDetail>(`/api/leads/${id}`);
     setDetail(d); setLeadTab("timeline"); setScreen("lead"); setNotifOpen(false);
@@ -638,7 +640,38 @@ export default function CadenceApp() {
                   }, "Lead cleared", "ph ph-trash", "var(--st-overdue)");
                 }}
                 onBulk={(action) => {
-                  if (action === "export") { if (has("leads.export")) window.location.href = "/api/leads/export"; return; }
+                  if (action === "export") {
+                    void (async () => {
+                      try {
+                        setBusy(true);
+                        await downloadFile(`/api/leads/export?${leadListParams({ page: 1, pageSize: 5000 })}`, "cadence-leads.csv");
+                        showToast("CSV downloaded");
+                      } catch (e) {
+                        showToast((e as Error).message || "Could not export leads", "ph ph-warning", "var(--st-overdue)");
+                      } finally {
+                        setBusy(false);
+                      }
+                    })();
+                    return;
+                  }
+                  if (action === "archive-filtered") {
+                    const n = leads?.total || 0;
+                    if (!n) return;
+                    if (!window.confirm(`Clear ${n} lead${n === 1 ? "" : "s"} currently in this list? This archives them after you confirm.`)) return;
+                    void run(async () => {
+                      await api("/api/leads/bulk", {
+                        method: "POST",
+                        body: JSON.stringify({
+                          action: "archive",
+                          matchFilters: true,
+                          search: debounced,
+                          ...filters,
+                        }),
+                      });
+                      setSelected({});
+                    }, `${n} lead${n === 1 ? "" : "s"} cleared`, "ph ph-trash", "var(--st-overdue)");
+                    return;
+                  }
                   if (action === "archive") {
                     const ids = Object.keys(selected).filter((k) => selected[k]);
                     if (!ids.length) return;
@@ -1134,7 +1167,7 @@ function LeadsTable({ leads, filters, setFilters, boot, selected, setSelected, s
   const sel = (v: string, on: (v: string) => void, opts: { v: string; l: string }[]) => (
     <select value={v} onChange={(e) => on(e.target.value)} style={{ padding: "7px 10px", border: "1px solid var(--border)", borderRadius: 8, background: "var(--surface)", color: "var(--fg)", fontSize: 12, fontFamily: "inherit", cursor: "pointer" }}>{opts.map((o) => <option key={o.v} value={o.v}>{o.l}</option>)}</select>
   );
-  const hasActive = Boolean(filters.status || filters.category || filters.staff || filters.source || filters.flag || filters.priority || filters.date || filters.cfId);
+  const hasActive = Boolean(filters.status || filters.category || filters.staff || filters.source || filters.website || filters.flag || filters.priority || filters.date || filters.cfId);
   const pageNums = (() => {
     if (pages <= 7) return Array.from({ length: pages }, (_, i) => i + 1);
     const set = new Set([1, pages, page - 1, page, page + 1].filter((p) => p >= 1 && p <= pages));
@@ -1147,6 +1180,7 @@ function LeadsTable({ leads, filters, setFilters, boot, selected, setSelected, s
         {sel(filters.category, (v) => setFilters({ ...filters, category: v }), [{ v: "", l: "All categories" }, ...boot.categories.map((c) => ({ v: c.id, l: c.name }))])}
         {sel(filters.staff, (v) => setFilters({ ...filters, staff: v }), [{ v: "", l: "All staff" }, ...boot.staff.map((s) => ({ v: s.id, l: s.name }))])}
         {sel(filters.source, (v) => setFilters({ ...filters, source: v }), [{ v: "", l: "All sources" }, ...boot.sources.map((s) => ({ v: s.id, l: s.name }))])}
+        {sel(filters.website, (v) => setFilters({ ...filters, website: v }), [{ v: "", l: "All sites" }, { v: "none", l: "No website" }, ...(boot.websites || []).map((w) => ({ v: w.id, l: w.name }))])}
         {sel(filters.priority, (v) => setFilters({ ...filters, priority: v }), [{ v: "", l: "All priorities" }, { v: "Urgent", l: "Urgent" }, { v: "High", l: "High" }, { v: "Normal", l: "Normal" }, { v: "Low", l: "Low" }])}
         {sel(filters.date, (v) => setFilters({ ...filters, date: v }), [{ v: "", l: "Any date" }, { v: "today", l: "Created today" }, { v: "7d", l: "Last 7 days" }, { v: "30d", l: "Last 30 days" }])}
         {sel(filters.flag, (v) => setFilters({ ...filters, flag: v }), [{ v: "", l: "Any state" }, { v: "overdue", l: "Overdue" }, { v: "today", l: "Due today" }, { v: "converted", l: "Converted" }])}
@@ -1161,6 +1195,7 @@ function LeadsTable({ leads, filters, setFilters, boot, selected, setSelected, s
           <input value={saveName} onChange={(e) => setSaveName(e.target.value)} placeholder="Filter name" style={{ padding: "7px 10px", border: "1px solid var(--border)", borderRadius: 8, background: "var(--surface)", color: "var(--fg)", fontSize: 12, fontFamily: "inherit", width: 150 }} />
           <button type="button" onClick={() => onSaveFilter(saveName.trim() || "Untitled filter")} style={{ padding: "7px 11px", border: "1px solid var(--primary)", borderRadius: 8, background: "var(--primary-soft)", color: "var(--primary)", fontSize: 12, cursor: "pointer", fontFamily: "inherit", fontWeight: 600 }}>Save Filter</button>
           <span style={{ fontSize: 11, color: "var(--fg-3)", fontFamily: MONO }}>{leads?.total || 0} leads</span>
+          {canClear ? <button type="button" onClick={() => onBulk("archive-filtered")} disabled={!leads?.total} className="cd-closebtn" style={{ padding: "7px 11px", border: "1px solid var(--border)", borderRadius: 8, background: "var(--surface)", color: "var(--st-overdue)", fontSize: 12, cursor: leads?.total ? "pointer" : "default", fontFamily: "inherit", fontWeight: 600, opacity: leads?.total ? 1 : 0.45 }}><i className="ph ph-trash" /> Clear list</button> : null}
           <button onClick={() => onBulk("export")} className="cd-export" style={{ padding: "7px 11px", border: "1px solid var(--border)", borderRadius: 8, background: "var(--surface)", color: "var(--fg-2)", fontSize: 12, cursor: "pointer", fontFamily: "inherit" }}><i className="ph ph-download-simple" /> Export</button>
         </div>
       </div>

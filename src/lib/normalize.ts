@@ -3,7 +3,9 @@ import { orgDayRange } from "./timezone";
 export function normalizeEmail(email?: string | null): string | null {
   if (!email) return null;
   const v = email.trim().toLowerCase();
-  return v.includes("@") && v.includes(".") ? v : null;
+  if (v.length > 254 || /[\s"'\\<>]/.test(v)) return null;
+  if (!/^[a-z0-9._%+\-]+@[a-z0-9.\-]+\.[a-z]{2,}$/i.test(v)) return null;
+  return v;
 }
 
 export function normalizePhone(phone?: string | null): string | null {

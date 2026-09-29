@@ -156,6 +156,7 @@ export async function listLeads(
     staff?: string;
     category?: string;
     source?: string;
+    website?: string;
     priority?: string;
     flag?: string;
     date?: string;
@@ -198,6 +199,8 @@ export async function listLeads(
   if (query.staff) where.assignedUserId = query.staff;
   if (query.category) where.categoryId = query.category;
   if (query.source) where.sourceId = query.source;
+  if (query.website === "none") where.websiteId = null;
+  else if (query.website) where.websiteId = query.website;
   if (query.priority) where.priority = query.priority;
   if (query.cfId && query.cfValue != null && query.cfValue !== "") {
     const field = await prisma.customField.findFirst({
@@ -779,6 +782,46 @@ export async function bulkUpdate(
     }
   }
   return { updated: results.length };
+}
+
+export async function archiveMatchingLeads(
+  user: SessionUser,
+  query: {
+    search?: string;
+    status?: string;
+    staff?: string;
+    category?: string;
+    source?: string;
+    website?: string;
+    priority?: string;
+    flag?: string;
+    date?: string;
+    cfId?: string;
+    cfValue?: string;
+  },
+) {
+  if (!can(user, "leads.delete") && !can(user, "leads.edit")) throw errors.forbidden();
+  const result = await listLeads(user, { ...query, page: 1, pageSize: 5000, cap: 5000 });
+  const ids = result.data.map((l) => l.id);
+  if (!ids.length) return { updated: 0 };
+  const now = new Date();
+  for (let i = 0; i < ids.length; i += 200) {
+    const chunk = ids.slice(i, i + 200);
+    await prisma.lead.updateMany({
+      where: { id: { in: chunk }, organizationId: user.organizationId, archivedAt: null },
+      data: { archivedAt: now, version: { increment: 1 } },
+    });
+  }
+  await writeAudit({
+    organizationId: user.organizationId,
+    actor: user,
+    action: "lead.archived",
+    entityType: "lead",
+    entityId: ids[0],
+    target: `${ids.length} leads`,
+    changeSummary: "Bulk clear",
+  });
+  return { updated: ids.length };
 }
 
 const PRIORITIES = ["Low", "Normal", "High", "Urgent"];

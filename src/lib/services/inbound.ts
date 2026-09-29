@@ -1,10 +1,10 @@
 import { prisma } from "../db";
-import { errors } from "../errors";
 import { normalizeEmail, normalizePhone } from "../normalize";
 import { getOrgStatus } from "../tenant";
 import { notify, writeActivity, writeAudit } from "./activity";
 import { resolveDefaultAssignee } from "./assignment";
 import { findDuplicates, nextPublicId } from "./leads";
+import { requireInboundContact } from "../lead-quality";
 
 export async function createInboundLead(input: {
   organizationId: string;
@@ -17,7 +17,7 @@ export async function createInboundLead(input: {
   actorLabel?: string;
 }) {
   const name = input.name.trim();
-  if (!name) throw errors.validation("name is required");
+  requireInboundContact({ name, email: input.email, phone: input.phone });
   if (input.idempotencyKey) {
     const existing = await prisma.idempotencyKey.findUnique({
       where: { organizationId_key: { organizationId: input.organizationId, key: input.idempotencyKey } },

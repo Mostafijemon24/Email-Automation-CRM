@@ -20,6 +20,32 @@ export async function api<T>(path: string, opts?: RequestInit): Promise<T> {
   return data as T;
 }
 
+export async function downloadFile(path: string, filename: string) {
+  const res = await fetch(path, { credentials: "include" });
+  if (!res.ok) {
+    const text = await res.text();
+    let msg = "Download failed";
+    try {
+      const data = JSON.parse(text) as { error?: string };
+      if (data.error) msg = data.error;
+    } catch {
+      /* not JSON */
+    }
+    const err = new Error(msg) as ApiError;
+    err.status = res.status;
+    throw err;
+  }
+  const blob = await res.blob();
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  URL.revokeObjectURL(url);
+}
+
 export function initials(name: string) {
   return name
     .split(" ")

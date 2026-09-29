@@ -13,6 +13,7 @@ export async function GET(req: NextRequest) {
       staff: sp.get("staff") || undefined,
       category: sp.get("category") || undefined,
       source: sp.get("source") || undefined,
+      website: sp.get("website") || undefined,
       priority: sp.get("priority") || undefined,
       flag: sp.get("flag") || undefined,
       date: sp.get("date") || undefined,

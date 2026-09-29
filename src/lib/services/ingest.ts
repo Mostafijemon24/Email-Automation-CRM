@@ -8,6 +8,7 @@ import { notify, writeActivity, writeAudit } from "./activity";
 import { findDuplicates, nextPublicId, serializeLead, reloadLead } from "./leads";
 import { resolveDefaultAssignee } from "./assignment";
 import { resolveCategoryMatch } from "../ingest-category";
+import { requireInboundContact } from "../lead-quality";
 import { buildLeadWebhookPayload, scheduleOutgoingWebhooks } from "./outgoing-webhooks";
 
 export async function ingestLead(
@@ -69,8 +70,8 @@ export async function ingestLead(
     }
   }
 
-  const name = body.name?.trim();
-  if (!name) throw errors.validation("name is required");
+  const name = (body.name || "").trim();
+  requireInboundContact({ name, email: body.email, phone: body.phone });
 
   const dups = await findDuplicates(website.organizationId, { email: body.email, phone: body.phone });
   if (dups.length && !body.forceCreate) {

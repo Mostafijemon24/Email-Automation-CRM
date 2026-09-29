@@ -562,6 +562,21 @@ final class Cadence_Leads_Plugin
         }
         $email = isset($lead['email']) ? trim((string) $lead['email']) : '';
         $phone = isset($lead['phone']) ? trim((string) $lead['phone']) : '';
+        $email_ok = $email !== '' && is_email($email);
+        $phone_digits = preg_replace('/\D+/', '', $phone);
+        $phone_ok = is_string($phone_digits) && strlen($phone_digits) >= 7;
+        if (!$email_ok && !$phone_ok) {
+            return false;
+        }
+        if ($email !== '' && !$email_ok) {
+            return false;
+        }
+        if ($phone !== '' && !$phone_ok) {
+            return false;
+        }
+        if (preg_match('/[<>"\'\\\\]/', $name)) {
+            return false;
+        }
         $dedupe = 'cadence_leads_' . md5(strtolower($name . '|' . $email . '|' . $phone));
         if (get_transient($dedupe)) {
             return true;
