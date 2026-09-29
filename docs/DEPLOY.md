@@ -64,6 +64,10 @@ pm2 describe cadence | head
 | `GOOGLE_CLIENT_ID` | Google Cloud OAuth client (once) |
 | `GOOGLE_CLIENT_SECRET` | Google Cloud OAuth secret |
 | `GOOGLE_ADS_DEVELOPER_TOKEN` | optional; Ads API scope |
+| `EVONICX_LEAD_DASHBOARD_KEY` | Hub `POST /api/receive-leads` |
+| `EVONICX_SITE_TOKENS` | shown in API & Integrations |
+| `EVONICX_DEFAULT_ORG_ID` | Hub org target (cuid or name) |
+| `EVONICX_NOTIFY_EMAIL` | shown in API & Integrations |
 
 Facebook app dashboard (once, not per user):
 
@@ -102,6 +106,7 @@ set -a && . ./.env && set +a
 CONFIRM=APPLY_EMPTY_POSTGRES bash deploy/apply-postgres-baseline.sh
 psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f prisma/postgres/0002_auth_import_setup.sql
 psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f prisma/postgres/0003_oauth_connections.sql
+psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f prisma/postgres/0004_outgoing_webhooks.sql
 npx prisma generate --schema prisma/schema.postgresql.prisma
 npm run db:seed:production
 ```

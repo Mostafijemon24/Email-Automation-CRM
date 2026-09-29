@@ -2,9 +2,10 @@
 
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, ApiError, EMAP, fmtDate, fmtDateTime, initials, money, rel, statusBg } from "@/lib/client";
-import { ImportWizard, SetupCenter, setupIncompleteCount, type SetupTab } from "./SetupCenter";
+import { AutomationsView } from "./AutomationsView";
+import { ImportWizard, IntegrationsPanel, SetupCenter, setupIncompleteCount, type SetupTab } from "./SetupCenter";
 
-type Screen = "boot" | "login" | "dashboard" | "leads" | "lead" | "queue" | "perf" | "reports" | "config" | "websites" | "roles" | "audit" | "setup" | "import";
+type Screen = "boot" | "login" | "dashboard" | "leads" | "lead" | "queue" | "perf" | "reports" | "config" | "websites" | "roles" | "audit" | "setup" | "import" | "integrations" | "automations";
 type Modal = "followup" | "convert" | "assign" | "close" | "newlead" | "appointment" | "dup" | "edit" | "config" | "invite" | "bulk" | null;
 
 type Staff = { id: string; name: string; email: string; role: string; roleKey: string; color: string; status: string; leads: number };
@@ -17,6 +18,7 @@ type LeadRow = {
   lastContactAt: string | null; nextFollowUpAt: string | null; createdAt: string;
   status: Status; category: { id: string; name: string; color: string } | null;
   source: { id: string; name: string } | null; website: { id: string; name: string } | null;
+  form?: { id: string; name: string } | null;
   assignee: { id: string; name: string; color: string } | null;
   conversion: { value: number } | null; appointment: { scheduledAt: string; status: string } | null;
   canConvert: boolean; canClose: boolean; canReopen: boolean; canAppointment?: boolean;
@@ -64,7 +66,7 @@ const PR: Record<string, string> = { Urgent: "var(--pr-urgent)", High: "var(--pr
 const PAGE_SIZE = 9;
 const MONO = "var(--font-plex-mono), 'IBM Plex Mono', ui-monospace, monospace";
 const SCREEN_KEY = "cadence_screen";
-const APP_SCREENS: Screen[] = ["dashboard", "leads", "lead", "queue", "perf", "reports", "config", "websites", "roles", "audit", "setup", "import"];
+const APP_SCREENS: Screen[] = ["dashboard", "leads", "lead", "queue", "perf", "reports", "config", "websites", "roles", "audit", "setup", "import", "integrations", "automations"];
 function readSavedScreen(): Screen | null {
   try {
     const s = sessionStorage.getItem(SCREEN_KEY);
@@ -199,7 +201,14 @@ export default function CadenceApp() {
         if (cancelled) return;
         const incomplete = !b.org.setupCompletedAt && (b.me.roleKey === "owner" || b.me.permissions?.includes("settings.manage"));
         const sp = new URLSearchParams(window.location.search);
-        if (sp.get("setup") === "sources") {
+        const path = window.location.pathname;
+        if (path.startsWith("/automations")) {
+          setScreen("automations");
+        } else if (path.startsWith("/settings") || sp.get("setup") === "integrations") {
+          setSetupTab("integrations");
+          setScreen("integrations");
+          if (sp.get("setup") === "integrations") window.history.replaceState({}, "", path);
+        } else if (sp.get("setup") === "sources") {
           setSetupTab("sources");
           setScreen("setup");
           if (sp.get("oauth") === "connected") showToast("Source connected");
@@ -342,7 +351,13 @@ export default function CadenceApp() {
   }
 
   const overdueCount = dash?.counts.overdue || 0;
-  const go = (s: Screen) => { if (s === "setup") setSetupTab(undefined); setScreen(s); setNotifOpen(false); setError(null); };
+  const go = (s: Screen) => {
+    if (s === "setup") setSetupTab(undefined);
+    if (s === "integrations") setSetupTab("integrations");
+    setScreen(s);
+    setNotifOpen(false);
+    setError(null);
+  };
   const mk = (key: Screen, label: string, icon: string, badge?: number | string) => {
     const active = screen === key || (key === "leads" && screen === "lead");
     return { key, label, icon: "ph " + icon, badge: badge || "", active };
@@ -356,6 +371,8 @@ export default function CadenceApp() {
   const mgmt = [
     ...(has("reports.staff_performance") ? [mk("perf", "Staff Performance", "ph-trophy")] : []),
     ...(has("settings.manage") ? [mk("setup", "Setup Center", "ph-sliders", boot ? setupIncompleteCount(boot) || "" : "")] : []),
+    ...(has("settings.manage") ? [mk("integrations", "API & Integrations", "ph-key")] : []),
+    ...(has("settings.manage") ? [mk("automations", "Automations", "ph-flow-arrow")] : []),
     ...(has("audit.view") ? [mk("audit", "Audit Log", "ph-scroll")] : []),
   ];
   const navSections = mgmt.length ? [{ title: "Workspace", items: workItems }, { title: "Management", items: mgmt }] : [{ title: "Workspace", items: workItems }];
@@ -365,6 +382,8 @@ export default function CadenceApp() {
     queue: ["Follow-Up Queue", "Your daily action list"], perf: ["Staff Performance", "People metrics across the team"],
     reports: ["Reports", "Business analytics"], websites: ["Website forms", "Choose which site and form send leads here"],
     setup: ["Setup Center", "Configure Cadence — no code required"],
+    integrations: ["API & Integrations", "Copy webhook URLs, API keys, and Hub environment variables"],
+    automations: ["Automations", "Forward new leads to n8n, Zapier, Make, or your CRM"],
     import: ["Import leads", "Upload a spreadsheet of existing contacts"],
     config: ["Configuration", "Categories, statuses & rules"],
     roles: ["Roles & Permissions", "Access control"], audit: ["Audit Log", "Immutable activity history"],
@@ -698,6 +717,12 @@ export default function CadenceApp() {
             {screen === "perf" && dash && <PerfView staff={dash.staff} />}
             {screen === "reports" && (reports || dash) && <ReportsView dash={reports || dash!} />}
             {screen === "websites" && has("settings.manage") && <WebsitesView onToast={showToast} />}
+            {screen === "integrations" && has("settings.manage") && (
+              <IntegrationsPanel onToast={showToast} />
+            )}
+            {screen === "automations" && has("settings.manage") && (
+              <AutomationsView onToast={showToast} />
+            )}
             {screen === "setup" && has("settings.manage") && boot && (
               <SetupCenter
                 boot={boot}
@@ -1104,7 +1129,7 @@ function LeadsTable({ leads, filters, setFilters, boot, selected, setSelected, s
   const slice = leads?.data || [];
   const selCount = Object.keys(selected).filter((k) => selected[k]).length;
   const allSelected = slice.length > 0 && slice.every((l) => selected[l.id]);
-  const cols = [{ l: "Lead", k: "name" }, { l: "Phone" }, { l: "Category" }, { l: "Source" }, { l: "Status" }, { l: "Assigned" }, { l: "Last contact" }, { l: "Next follow-up", k: "next" }, { l: "FU", k: "fu" }];
+  const cols = [{ l: "Lead", k: "name" }, { l: "Email" }, { l: "Phone" }, { l: "Category" }, { l: "Website" }, { l: "Form" }, { l: "Source" }, { l: "Status" }, { l: "Assigned" }, { l: "Last contact" }, { l: "Next follow-up", k: "next" }, { l: "FU", k: "fu" }];
   const cf = (boot.customFields || []).find((f) => f.id === filters.cfId);
   const sel = (v: string, on: (v: string) => void, opts: { v: string; l: string }[]) => (
     <select value={v} onChange={(e) => on(e.target.value)} style={{ padding: "7px 10px", border: "1px solid var(--border)", borderRadius: 8, background: "var(--surface)", color: "var(--fg)", fontSize: 12, fontFamily: "inherit", cursor: "pointer" }}>{opts.map((o) => <option key={o.v} value={o.v}>{o.l}</option>)}</select>
@@ -1165,7 +1190,7 @@ function LeadsTable({ leads, filters, setFilters, boot, selected, setSelected, s
       )}
       <div style={{ ...card, overflow: "hidden" }}>
         <div className="cd-scroll" style={{ overflowX: "auto" }}>
-          <table style={{ width: "100%", borderCollapse: "collapse", minWidth: 1080 }}>
+          <table style={{ width: "100%", borderCollapse: "collapse", minWidth: 1280 }}>
             <thead><tr style={{ background: "var(--surface-2)" }}>
               <th style={{ width: 38, padding: "9px 0 9px 14px", textAlign: "left" }}><input type="checkbox" checked={allSelected} onChange={() => { const next = { ...selected }; slice.forEach((l) => { if (allSelected) delete next[l.id]; else next[l.id] = true; }); setSelected(next); }} style={{ cursor: "pointer", accentColor: "var(--primary)" }} /></th>
               {cols.map((c) => (
@@ -1184,8 +1209,11 @@ function LeadsTable({ leads, filters, setFilters, boot, selected, setSelected, s
                       <div style={{ minWidth: 0 }}><div style={{ fontWeight: 600, fontSize: 12.5, display: "flex", alignItems: "center", gap: 6 }}>{l.name}{l.priority === "Urgent" ? <i className="ph-bold ph-warning" style={{ color: "var(--pr-urgent)", fontSize: 12 }} title="Urgent" /> : null}</div><div style={{ fontSize: 10.5, color: "var(--fg-3)", fontFamily: MONO }}>{l.publicId}</div></div>
                     </div>
                   </td>
+                  <td style={{ padding: "9px 12px", fontSize: 11.5, color: "var(--fg-2)", whiteSpace: "nowrap" }}>{l.email || "—"}</td>
                   <td style={{ padding: "9px 12px", fontFamily: MONO, fontSize: 11.5, color: "var(--fg-2)", whiteSpace: "nowrap" }}>{l.phone}</td>
                   <td style={{ padding: "9px 12px" }}><span style={{ display: "inline-flex", alignItems: "center", gap: 5, fontSize: 11.5, color: "var(--fg-2)" }}><span style={{ width: 8, height: 8, borderRadius: 3, background: l.category?.color }} />{l.category?.name}</span></td>
+                  <td style={{ padding: "9px 12px", fontSize: 11.5, color: "var(--fg-2)", whiteSpace: "nowrap" }}>{l.website?.name || "—"}</td>
+                  <td style={{ padding: "9px 12px", fontSize: 11.5, color: "var(--fg-2)", whiteSpace: "nowrap" }}>{l.form?.name || "—"}</td>
                   <td style={{ padding: "9px 12px", fontSize: 11.5, color: "var(--fg-2)", whiteSpace: "nowrap" }}>{l.source?.name}</td>
                   <td style={{ padding: "9px 12px" }}><span style={{ display: "inline-flex", alignItems: "center", gap: 5, fontSize: 11, fontWeight: 600, padding: "3px 9px", borderRadius: 20, color: l.status.color, background: statusBg(l.status.color), whiteSpace: "nowrap" }}><i className={l.status.icon} style={{ fontSize: 11 }} />{l.status.name}</span></td>
                   <td style={{ padding: "9px 12px" }}>{l.assignee ? <div style={{ display: "flex", alignItems: "center", gap: 7 }}><span style={{ width: 22, height: 22, borderRadius: "50%", display: "grid", placeItems: "center", color: "#fff", fontSize: 9, fontWeight: 600, flexShrink: 0, background: l.assignee.color }}>{initials(l.assignee.name)}</span><span style={{ fontSize: 11.5, color: "var(--fg-2)", whiteSpace: "nowrap" }}>{l.assignee.name.split(" ")[0]}</span></div> : "—"}</td>
@@ -1231,8 +1259,8 @@ function LeadDetailView({ lead, tab, setTab, onBack, onFollow, onAssign, onConve
   onApptStatus?: (id: string, status: string) => void;
 }) {
   const facts = [
-    ["Lead ID", lead.publicId], ["Category", lead.category?.name || "—"], ["Source", lead.source?.name || "—"],
-    ["Website", lead.website?.name || "—"], ["Submitted", fmtDate(lead.createdAt)], ["Priority", lead.priority],
+    ["Lead ID", lead.publicId], ["Email", lead.email || "—"], ["Phone", lead.phone || "—"], ["Category", lead.category?.name || "—"], ["Source", lead.source?.name || "—"],
+    ["Website", lead.website?.name || "—"], ["Form", lead.form?.name || "—"], ["Submitted", fmtDate(lead.createdAt)], ["Priority", lead.priority],
     ["Next follow-up", lead.nextFollowUpAt ? fmtDateTime(lead.nextFollowUpAt) : "—"],
     ["Appointment", lead.appointment ? fmtDate(lead.appointment.scheduledAt) + " · " + lead.appointment.status : "—"],
     ["Conversion", lead.conversion ? money(lead.conversion.value) : "—"],

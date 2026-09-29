@@ -8,6 +8,7 @@ import { notify, writeActivity, writeAudit } from "./activity";
 import { findDuplicates, nextPublicId, serializeLead, reloadLead } from "./leads";
 import { resolveDefaultAssignee } from "./assignment";
 import { resolveCategoryMatch } from "../ingest-category";
+import { buildLeadWebhookPayload, scheduleOutgoingWebhooks } from "./outgoing-webhooks";
 
 export async function ingestLead(
   apiKey: string,
@@ -218,5 +219,22 @@ export async function ingestLead(
       },
     });
   }
+  scheduleOutgoingWebhooks({
+    organizationId: website.organizationId,
+    leadId: lead.id,
+    payload: buildLeadWebhookPayload({
+      siteUrl: website.domain && website.domain !== "*" ? `https://${website.domain}` : "",
+      formName: form?.name || body.form || "",
+      fields: {
+        name,
+        email: body.email?.trim() || "",
+        phone: body.phone?.trim() || "",
+        message: body.message || "",
+        category: body.category || "",
+        source: body.source || "",
+      },
+      lead: full,
+    }),
+  });
   return { replayed: false, status: 201, body: payload };
 }

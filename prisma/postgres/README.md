@@ -13,7 +13,7 @@ Local development remains SQLite:
 | State | Status |
 | --- | --- |
 | Schema ready (desired models) | yes — current `schema.prisma` / companion `schema.postgresql.prisma` |
-| Migration ready (Postgres SQL generated) | yes — `0001_baseline.sql` + additive `0002_auth_import_setup.sql` + `0003_oauth_connections.sql` |
+| Migration ready (Postgres SQL generated) | yes — `0001_baseline.sql` + additive `0002_auth_import_setup.sql` + `0003_oauth_connections.sql` + `0004_outgoing_webhooks.sql` |
 | Staging tested | **no** |
 | Production database provisioned | **no** |
 | Production deployed | **no** |
