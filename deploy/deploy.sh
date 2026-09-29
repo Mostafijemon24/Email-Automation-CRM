@@ -40,6 +40,8 @@ esac
 if command -v psql >/dev/null 2>&1 && [ -n "$url" ]; then
   echo "Applying additive oauth_connections SQL if needed"
   psql "$url" -v ON_ERROR_STOP=1 -f prisma/postgres/0003_oauth_connections.sql
+  echo "Applying additive outgoing_webhooks SQL if needed"
+  psql "$url" -v ON_ERROR_STOP=1 -f prisma/postgres/0004_outgoing_webhooks.sql
 fi
 
 if command -v pm2 >/dev/null 2>&1; then

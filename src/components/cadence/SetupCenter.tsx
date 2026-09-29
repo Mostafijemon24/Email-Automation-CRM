@@ -3,7 +3,7 @@
 import { Fragment, useCallback, useEffect, useMemo, useState } from "react";
 import { api, initials, statusBg } from "@/lib/client";
 
-export type SetupTab = "checklist" | "business" | "team" | "categories" | "sources" | "rules" | "import" | "capture";
+export type SetupTab = "checklist" | "business" | "team" | "categories" | "sources" | "rules" | "import" | "capture" | "integrations";
 
 export type SetupBoot = {
   me: { id: string; name: string; email: string; roleKey: string; color: string };
@@ -32,6 +32,7 @@ const TABS: { id: SetupTab; label: string; icon: string }[] = [
   { id: "sources", label: "Lead Sources", icon: "ph-broadcast" },
   { id: "rules", label: "Assignment Rules", icon: "ph-flow-arrow" },
   { id: "capture", label: "Capture", icon: "ph-plugs-connected" },
+  { id: "integrations", label: "API & Integrations", icon: "ph-key" },
   { id: "import", label: "Import Leads", icon: "ph-upload-simple" },
 ];
 const SAMPLE_CSV = [
@@ -170,6 +171,7 @@ export function SetupCenter({
         {tab === "rules" && <RulesPanel boot={boot} testDone={testDone} onTestDone={() => setTestDone(true)} onToast={onToast} onReload={onReload} />}
         {tab === "import" && <ImportWizard boot={boot} onToast={onToast} onGoLeads={() => onGo("leads")} />}
         {tab === "capture" && <CapturePanel boot={boot} onToast={onToast} onReload={onReload} />}
+        {tab === "integrations" && <IntegrationsPanel onToast={onToast} />}
       </div>
     </div>
   );
@@ -428,6 +430,123 @@ const SOURCE_META: Record<string, { icon: string; blurb: string; needsPipe: bool
   organic: { icon: "ph-magnifying-glass", blurb: "When a website lead came from Google search, pick Organic Search. Nothing extra to install.", needsPipe: false },
   other: { icon: "ph-broadcast", blurb: "Leads from this channel are sent to Cadence with the details below.", needsPipe: true },
 };
+
+export function IntegrationsPanel({ onToast }: { onToast: (msg: string, icon?: string, color?: string) => void }) {
+  const [cfg, setCfg] = useState<{
+    webhookUrl: string;
+    environmentWebhookUrl: string;
+    ingestUrl: string;
+    dashboardKey: string;
+    hubToken: string;
+    orgId: string;
+    notifyEmail: string;
+    resolvedOrganizationId: string;
+  } | null>(null);
+  const [err, setErr] = useState<string | null>(null);
+
+  useEffect(() => {
+    api<NonNullable<typeof cfg>>("/api/integrations")
+      .then(setCfg)
+      .catch((e) => setErr((e as Error).message || "Could not load integrations"));
+  }, []);
+
+  if (err) {
+    return (
+      <div style={{ ...card, padding: 22 }}>
+        <div style={{ fontWeight: 700, fontSize: 16 }}>API & Integrations</div>
+        <p style={{ fontSize: 13, color: "var(--st-overdue)", marginTop: 10 }}>{err}</p>
+      </div>
+    );
+  }
+  if (!cfg) {
+    return (
+      <div style={{ ...card, padding: 22, color: "var(--fg-3)", fontSize: 13 }}>Loading connection details…</div>
+    );
+  }
+
+  const rows: { label: string; hint: string; value: string; env?: string }[] = [
+    {
+      label: "Lead Dashboard Webhook URL",
+      hint: "Central Hub and WordPress POST leads here.",
+      value: cfg.webhookUrl,
+    },
+    {
+      label: "Dashboard API Key",
+      hint: "Send as Authorization: Bearer … or x-api-key.",
+      value: cfg.dashboardKey,
+      env: "EVONICX_LEAD_DASHBOARD_KEY",
+    },
+    {
+      label: "Central Hub Token",
+      hint: "Paste into the Central Hub .env as EVONICX_SITE_TOKENS.",
+      value: cfg.hubToken,
+      env: "EVONICX_SITE_TOKENS",
+    },
+    {
+      label: "Organization ID",
+      hint: "Hub uses this to target the Cadence workspace.",
+      value: cfg.orgId,
+      env: "EVONICX_DEFAULT_ORG_ID",
+    },
+    {
+      label: "Notification Email",
+      hint: "Ops inbox for hub/plugin alerts.",
+      value: cfg.notifyEmail,
+      env: "EVONICX_NOTIFY_EMAIL",
+    },
+  ];
+
+  return (
+    <div style={{ display: "grid", gap: 14 }}>
+      <div style={{ ...card, padding: 22 }}>
+        <div style={{ display: "flex", alignItems: "center", gap: 10, marginBottom: 8 }}>
+          <span style={{ width: 36, height: 36, borderRadius: 10, background: "color-mix(in oklab,var(--primary) 14%,transparent)", color: "var(--primary)", display: "grid", placeItems: "center" }}>
+            <i className="ph-bold ph-plugs-connected" style={{ fontSize: 18 }} />
+          </span>
+          <div>
+            <div style={{ fontWeight: 700, fontSize: 16 }}>API & Integrations</div>
+            <div style={{ fontSize: 12.5, color: "var(--fg-3)" }}>Copy these values into the Central Hub .env and the WordPress plugin settings.</div>
+          </div>
+        </div>
+        <div style={{ fontSize: 12.5, color: "var(--fg-2)", lineHeight: 1.65, marginTop: 10, padding: "12px 14px", background: "var(--surface-2)", borderRadius: 10, border: "1px solid var(--border)" }}>
+          <strong style={{ color: "var(--fg)" }}>How to connect.</strong> 1) Copy the webhook URL and dashboard API key into the Central Hub. 2) Paste the same URL and key into the WordPress plugin (Settings → Cadence Leads). 3) Copy the hub token, organization ID, and notification email into the Hub <span style={{ fontFamily: MONO, fontSize: 11 }}>.env</span>. Leads posted to the webhook appear on the Leads page.
+        </div>
+      </div>
+      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(280px, 1fr))", gap: 12 }}>
+        {rows.map((row) => (
+          <div key={row.label} style={{ ...card, padding: 16 }}>
+            <div style={{ fontSize: 11, fontWeight: 600, color: "var(--fg-3)", textTransform: "uppercase", letterSpacing: ".04em" }}>{row.label}</div>
+            {row.env ? <div style={{ fontFamily: MONO, fontSize: 10.5, color: "var(--primary)", marginTop: 4 }}>{row.env}</div> : null}
+            <div style={{ fontSize: 12, color: "var(--fg-2)", marginTop: 6, lineHeight: 1.45 }}>{row.hint}</div>
+            <CopyRow value={row.value} label={row.label} onToast={onToast} />
+            {!row.value ? <div style={{ fontSize: 11, color: "var(--st-overdue)", marginTop: 6 }}>Not set — add this variable on the server and restart Cadence.</div> : null}
+          </div>
+        ))}
+      </div>
+      {cfg.environmentWebhookUrl && cfg.environmentWebhookUrl !== cfg.webhookUrl ? (
+        <div style={{ ...card, padding: 16 }}>
+          <div style={{ fontSize: 11, fontWeight: 600, color: "var(--fg-3)", textTransform: "uppercase", letterSpacing: ".04em" }}>This environment webhook</div>
+          <div style={{ fontSize: 12, color: "var(--fg-2)", marginTop: 6 }}>Use this URL when testing locally instead of the live host.</div>
+          <CopyRow value={cfg.environmentWebhookUrl} label="Environment webhook" onToast={onToast} />
+        </div>
+      ) : null}
+      <div style={{ ...card, padding: 16 }}>
+        <div style={{ fontSize: 11, fontWeight: 600, color: "var(--fg-3)", textTransform: "uppercase", letterSpacing: ".04em" }}>Per-site ingest URL</div>
+        <div style={{ fontSize: 12, color: "var(--fg-2)", marginTop: 6 }}>WordPress can also POST to the site-specific ingest endpoint with that website’s API key (Capture tab).</div>
+        <CopyRow value={cfg.ingestUrl} label="Ingest URL" onToast={onToast} />
+      </div>
+      {cfg.resolvedOrganizationId && cfg.resolvedOrganizationId !== cfg.orgId ? (
+        <div style={{ ...card, padding: 16 }}>
+          <div style={{ fontSize: 11, fontWeight: 600, color: "var(--fg-3)", textTransform: "uppercase", letterSpacing: ".04em" }}>Signed-in organization ID</div>
+          <div style={{ fontSize: 12, color: "var(--fg-2)", marginTop: 6 }}>
+            <span style={{ fontFamily: MONO, fontSize: 11 }}>EVONICX_DEFAULT_ORG_ID</span> does not match this workspace yet. Hub leads fall back here until you set the env to this ID.
+          </div>
+          <CopyRow value={cfg.resolvedOrganizationId} label="Workspace organization ID" onToast={onToast} />
+        </div>
+      ) : null}
+    </div>
+  );
+}
 
 function CopyRow({ value, label, onToast }: { value: string; label: string; onToast: (msg: string) => void }) {
   return (

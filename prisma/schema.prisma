@@ -38,6 +38,7 @@ model Organization {
   assignmentRules   AssignmentRule[]
   importJobs        ImportJob[]
   oauthConnections  OauthConnection[]
+  webhooks          Webhook[]
 
   @@map("organizations")
 }
@@ -270,6 +271,7 @@ model Lead {
   customValues CustomFieldValue[]
   inquiries    LeadInquiry[]
   notifications Notification[]
+  webhookLogs  WebhookLog[]
 
   @@unique([organizationId, publicId])
   @@index([organizationId, createdAt])
@@ -665,4 +667,38 @@ model ImportJob {
 
   @@index([organizationId, createdAt])
   @@map("import_jobs")
+}
+
+model Webhook {
+  id             String   @id @default(cuid())
+  organizationId String   @map("organization_id")
+  name           String
+  url            String
+  isActive       Boolean  @default(true) @map("is_active")
+  createdAt      DateTime @default(now()) @map("created_at")
+  updatedAt      DateTime @updatedAt @map("updated_at")
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  logs         WebhookLog[]
+
+  @@index([organizationId, isActive])
+  @@map("outgoing_webhooks")
+}
+
+model WebhookLog {
+  id             String   @id @default(cuid())
+  webhookId      String   @map("webhook_id")
+  leadId         String?  @map("lead_id")
+  responseStatus Int?     @map("response_status")
+  error          String?
+  payload        String   @default("{}")
+  durationMs     Int?     @map("duration_ms")
+  createdAt      DateTime @default(now()) @map("created_at")
+
+  webhook Webhook @relation(fields: [webhookId], references: [id], onDelete: Cascade)
+  lead    Lead?   @relation(fields: [leadId], references: [id], onDelete: SetNull)
+
+  @@index([webhookId, createdAt])
+  @@index([leadId])
+  @@map("outgoing_webhook_logs")
 }

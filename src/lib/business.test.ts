@@ -9,6 +9,9 @@ import { parseCsv, sanitizeCsvCell, suggestMapping } from "./csv";
 import { passwordIssues, passwordScore } from "./password-policy";
 import { generateOtpCode, hashOtp, otpMatches } from "./otp";
 import { resolveCategoryMatch } from "./ingest-category";
+import { extractHubCredential, hubKeyMatches } from "./hub-auth";
+import { parseHubLeadPayload } from "./hub-payload";
+import { hostLooksPrivate, isPrivateIp, parseWebhookUrl } from "./webhook-url";
 
 describe("status machine", () => {
   it("allows New → Contacted → Interested → Appointment → Converted", () => {
@@ -171,5 +174,63 @@ describe("ingest category match", () => {
     const r = resolveCategoryMatch(cats, undefined, "Unknown Site");
     expect(r.existing).toBeNull();
     expect(r.createName).toBeNull();
+  });
+});
+
+describe("hub receive-leads auth", () => {
+  it("accepts matching keys and rejects mismatches", () => {
+    expect(hubKeyMatches("avonix_dashboard_secure_key_2026", "avonix_dashboard_secure_key_2026")).toBe(true);
+    expect(hubKeyMatches("wrong", "avonix_dashboard_secure_key_2026")).toBe(false);
+    expect(hubKeyMatches("", "secret")).toBe(false);
+  });
+
+  it("reads Bearer, x-api-key, and body credentials", () => {
+    const bearer = new Request("https://email.avonixai.com/api/receive-leads", {
+      headers: { authorization: "Bearer abc123" },
+    });
+    expect(extractHubCredential(bearer, {})).toBe("abc123");
+    const header = new Request("https://email.avonixai.com/api/receive-leads", {
+      headers: { "x-api-key": "from-header" },
+    });
+    expect(extractHubCredential(header, { dashboardKey: "from-body" })).toBe("from-header");
+    const bodyOnly = new Request("https://email.avonixai.com/api/receive-leads");
+    expect(extractHubCredential(bodyOnly, { dashboardKey: "from-body" })).toBe("from-body");
+  });
+});
+
+describe("hub lead payload", () => {
+  it("reads site, form, and nested lead fields", () => {
+    const p = parseHubLeadPayload({
+      siteUrl: "https://www.avonixai.com/contact",
+      formName: "Quote",
+      fields: { email: "ada@avonixai.com", name: "Ada Lovelace", phone: "555" },
+      timestamp: "2026-01-01T00:00:00Z",
+    });
+    expect(p.siteUrl).toBe("https://www.avonixai.com/contact");
+    expect(p.formName).toBe("Quote");
+    expect(p.email).toBe("ada@avonixai.com");
+    expect(p.name).toBe("Ada Lovelace");
+    expect(p.phone).toBe("555");
+    expect(p.timestamp).toBe("2026-01-01T00:00:00Z");
+  });
+});
+
+describe("outgoing webhook URL safety", () => {
+  it("accepts public https destinations", () => {
+    expect(parseWebhookUrl("https://n8n.avonixai.com/webhook/leads").hostname).toBe("n8n.avonixai.com");
+  });
+
+  it("rejects non-http schemes and credentials", () => {
+    expect(() => parseWebhookUrl("javascript:alert(1)")).toThrow();
+    expect(() => parseWebhookUrl("https://user:pass@hooks.zapier.com/x")).toThrow();
+  });
+
+  it("flags loopback and RFC1918 hosts", () => {
+    expect(isPrivateIp("127.0.0.1")).toBe(true);
+    expect(isPrivateIp("10.0.0.8")).toBe(true);
+    expect(isPrivateIp("192.168.1.1")).toBe(true);
+    expect(isPrivateIp("8.8.8.8")).toBe(false);
+    expect(hostLooksPrivate("localhost")).toBe(true);
+    expect(hostLooksPrivate("hooks.zapier.com")).toBe(false);
   });
 });

@@ -29,6 +29,7 @@ export function serializeLead(lead: {
   category: { id: string; name: string; color: string } | null;
   source: { id: string; name: string } | null;
   website: { id: string; name: string } | null;
+  form?: { id: string; name: string } | null;
   assignedUser: { id: string; name: string; color: string; role?: { name: string } } | null;
   followUps?: { id: string }[];
   conversion?: { value: number; convertedAt: Date; conversionType: string | null } | null;
@@ -68,6 +69,7 @@ export function serializeLead(lead: {
       : null,
     source: lead.source ? { id: lead.source.id, name: lead.source.name } : null,
     website: lead.website ? { id: lead.website.id, name: lead.website.name } : null,
+    form: lead.form ? { id: lead.form.id, name: lead.form.name } : null,
     assignee: lead.assignedUser
       ? {
           id: lead.assignedUser.id,
@@ -102,6 +104,7 @@ const listInclude = {
   category: true,
   source: true,
   website: true,
+  form: true,
   assignedUser: { include: { role: true } },
   followUps: { select: { id: true } },
   conversion: true,
