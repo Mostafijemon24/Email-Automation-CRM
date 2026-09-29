@@ -30,6 +30,7 @@ git config core.sshCommand "ssh -i /root/.ssh/cadence_github_deploy -o Identitie
 git remote set-url origin git@github.com:Mostafijemon24/Email-Automation-CRM.git
 git fetch origin
 git reset --hard origin/main
+git clean -fd
 bash deploy/deploy.sh
 ```
 
