@@ -1,5 +1,5 @@
 <p align="center">
-  <img src=".github/assets/banner.svg" alt="Cadence Lead CRM — lead capture, follow-ups and team performance for agencies" width="100%">
+  <img src=".github/assets/banner.jpg" alt="Cadence Lead CRM — lead capture, follow-ups and team performance for agencies" width="100%">
 </p>
 
 <h1 align="center">Cadence Lead CRM</h1>
